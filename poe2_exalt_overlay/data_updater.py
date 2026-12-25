@@ -225,19 +225,19 @@ def resolve_data_file(rel_path: str, hot_data_dir: Path | None = None) -> Path |
         return None
 
     base_dir = hot_data_dir if hot_data_dir is not None else get_hot_data_dir()
-    if not base_dir.is_dir():
-        return None
-
-    manifest_path = base_dir / MANIFEST_FILENAME
-    allowed_files = _read_manifest_file_set(manifest_path)
-    if allowed_files is None or (allowed_files and normalized not in allowed_files):
-        return None
-
-    candidate = base_dir / Path(*PurePosixPath(normalized).parts)
-    if candidate.is_symlink() or not candidate.is_file():
-        return None
-
     try:
+        if not base_dir.is_dir():
+            return None
+
+        manifest_path = base_dir / MANIFEST_FILENAME
+        allowed_files = _read_manifest_file_set(manifest_path)
+        if allowed_files is None or (allowed_files and normalized not in allowed_files):
+            return None
+
+        candidate = base_dir / Path(*PurePosixPath(normalized).parts)
+        if candidate.is_symlink() or not candidate.is_file():
+            return None
+
         base_resolved = base_dir.resolve()
         candidate_resolved = candidate.resolve()
         if not candidate_resolved.is_relative_to(base_resolved):
@@ -315,43 +315,77 @@ def _retry_fs(
             delay = min(delay * 2.0, 0.5)
 
 
+def _clear_file_attributes(path: Path | str) -> None:
+    """Best-effort clear Windows READONLY/HIDDEN attributes and grant write permission."""
+    p_str = str(path)
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            # FILE_ATTRIBUTE_NORMAL (0x80) clears READONLY/HIDDEN/SYSTEM flags
+            ctypes.windll.kernel32.SetFileAttributesW(p_str, 0x80)
+        except Exception:
+            pass
+    try:
+        os.chmod(p_str, stat.S_IWRITE | stat.S_IREAD)
+    except OSError:
+        pass
+
+
 def _clear_readonly_and_retry(func: Callable[[str], Any], path: str, _exc: Any) -> None:
     try:
-        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        _clear_file_attributes(path)
         func(path)
     except OSError:
         pass
 
 
 def _rmtree_force(path: Path, *, ignore_errors: bool = True) -> None:
-    if not path.exists() and not path.is_symlink():
-        return
+    try:
+        if not path.exists() and not path.is_symlink():
+            return
+    except OSError:
+        if ignore_errors:
+            return
+        raise
     if sys.version_info >= (3, 12):
         def _onexc(func: Callable[[str], Any], p: str, exc: BaseException) -> None:
             if ignore_errors:
                 _clear_readonly_and_retry(func, p, exc)
             else:
-                os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+                _clear_file_attributes(p)
                 func(p)
 
-        shutil.rmtree(path, onexc=_onexc)
+        try:
+            shutil.rmtree(path, onexc=_onexc)
+        except OSError:
+            if not ignore_errors:
+                raise
     else:
         def _onerror(func: Callable[[str], Any], p: str, exc_info: Any) -> None:
             if ignore_errors:
                 _clear_readonly_and_retry(func, p, exc_info)
             else:
-                os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+                _clear_file_attributes(p)
                 func(p)
 
-        shutil.rmtree(path, onerror=_onerror)
+        try:
+            shutil.rmtree(path, onerror=_onerror)
+        except OSError:
+            if not ignore_errors:
+                raise
 
 
 def _cleanup_stale_hot_data_scratch(scratch_parent: Path, *, skip: Path | None = None) -> None:
     """Önceki kesintili Windows güncellemelerinden kalan geçici klasörleri sessizce temizler."""
-    if not scratch_parent.is_dir():
+    try:
+        if not scratch_parent.is_dir():
+            return
+        skip_resolved = skip.resolve() if skip is not None and skip.exists() else None
+        entries = list(scratch_parent.iterdir())
+    except OSError:
         return
-    skip_resolved = skip.resolve() if skip is not None and skip.exists() else None
-    for entry in list(scratch_parent.iterdir()):
+    for entry in entries:
         if not entry.name.startswith((".hot_data_old_", ".hot_data_stage_")):
             continue
         if skip_resolved is not None:
@@ -360,13 +394,13 @@ def _cleanup_stale_hot_data_scratch(scratch_parent: Path, *, skip: Path | None =
                     continue
             except OSError:
                 continue
-        if entry.is_dir() and not entry.is_symlink():
-            _rmtree_force(entry, ignore_errors=True)
-        else:
-            try:
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                _rmtree_force(entry, ignore_errors=True)
+            else:
                 entry.unlink(missing_ok=True)
-            except OSError:
-                pass
+        except OSError:
+            pass
 
 
 def _atomic_write_copy(src: Path, dest: Path) -> None:
@@ -376,11 +410,11 @@ def _atomic_write_copy(src: Path, dest: Path) -> None:
     try:
         with os.fdopen(fd, "wb") as dst_f, open(src, "rb") as src_f:
             shutil.copyfileobj(src_f, dst_f)
-        if dest.exists():
-            try:
-                os.chmod(dest, stat.S_IWRITE | stat.S_IREAD)
-            except OSError:
-                pass
+        try:
+            if dest.exists():
+                _clear_file_attributes(dest)
+        except OSError:
+            pass
         _retry_fs(lambda: os.replace(tmp_path, dest))
     except Exception:
         try:
@@ -529,9 +563,9 @@ class HotDataUpdater:
     def local_manifest(self) -> dict[str, Any] | None:
         """Kurulu ``.manifest.json`` dosyasını güvenle okur."""
         manifest_path = self.hot_data_dir / MANIFEST_FILENAME
-        if not manifest_path.is_file() or manifest_path.is_symlink():
-            return None
         try:
+            if not manifest_path.is_file() or manifest_path.is_symlink():
+                return None
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, TypeError):
             return None
@@ -875,14 +909,18 @@ class HotDataUpdater:
         with self._swap_lock:
             target = self.hot_data_dir
             manifest_path = target / MANIFEST_FILENAME
-            if target.is_symlink() or target.is_file():
-                target.unlink(missing_ok=True)
-            elif target.exists():
-                if manifest_path.exists():
+            try:
+                if target.is_symlink() or target.is_file():
+                    _clear_file_attributes(target)
+                    target.unlink(missing_ok=True)
+                elif target.exists():
                     try:
-                        os.chmod(manifest_path, stat.S_IWRITE | stat.S_IREAD)
-                        _retry_fs(lambda: manifest_path.unlink(missing_ok=True))
+                        if manifest_path.exists():
+                            _clear_file_attributes(manifest_path)
+                            _retry_fs(lambda: manifest_path.unlink(missing_ok=True))
                     except OSError:
                         pass
-                _rmtree_force(target, ignore_errors=True)
+                    _rmtree_force(target, ignore_errors=True)
+            except OSError:
+                pass
             _invalidate_manifest_cache(manifest_path)

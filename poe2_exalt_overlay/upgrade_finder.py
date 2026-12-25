@@ -260,9 +260,9 @@ class EquippedGearStore:
         self.path = path or (get_config_dir() / "equipped_gear.json")
 
     def _read_raw(self) -> dict[str, dict[str, Any]]:
-        if not self.path.exists():
-            return {}
         try:
+            if not self.path.exists():
+                return {}
             data = json.loads(self.path.read_text(encoding="utf-8"))
             return data if isinstance(data, dict) else {}
         except Exception:

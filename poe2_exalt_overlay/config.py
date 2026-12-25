@@ -194,9 +194,9 @@ class AppConfig:
     @classmethod
     def load(cls, path: Path | None = None) -> AppConfig:
         target = path or cls.config_path()
-        if not target.exists():
-            return cls()
         try:
+            if not target.exists():
+                return cls()
             raw = json.loads(target.read_text(encoding="utf-8"))
         except Exception:
             return cls()

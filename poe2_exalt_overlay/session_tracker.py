@@ -453,9 +453,9 @@ def save_snapshot(snapshot: SessionSnapshot, path: Path | str) -> None:
 def load_snapshot(path: Path | str) -> SessionSnapshot | None:
     """Load a SessionSnapshot JSON file, returning None if missing or malformed."""
     target = Path(path)
-    if not target.is_file():
-        return None
     try:
+        if not target.is_file():
+            return None
         raw = json.loads(target.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             return None

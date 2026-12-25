@@ -693,3 +693,95 @@ def test_rollback_or_clear_handles_readonly_file(tmp_path: Path) -> None:
         assert not hot_dir.exists()
     finally:
         updater.close()
+
+
+def test_permission_error_on_manifest_and_startup_loaders_falls_back_safely(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Simulates Python 3.12 WinError 5 / PermissionError on Path.is_file/is_symlink/is_dir/exists."""
+    from poe2_exalt_overlay import data_updater
+    from poe2_exalt_overlay.build_profile import BuildProfile, load_build_profile
+    from poe2_exalt_overlay.config import AppConfig
+    from poe2_exalt_overlay.live_watcher import LiveSearchWatcher
+    from poe2_exalt_overlay.live_watches_store import LiveWatchStore
+    from poe2_exalt_overlay.session_tracker import load_snapshot
+    from poe2_exalt_overlay.upgrade_finder import EquippedGearStore
+
+    locked_dir = tmp_path / "locked"
+    locked_dir.mkdir()
+    hot_dir = locked_dir / "hot_data"
+    hot_dir.mkdir()
+    locked_manifest = hot_dir / ".manifest.json"
+    locked_config = locked_dir / "config.json"
+    locked_watches = locked_dir / "live_watches.json"
+    locked_watcher = locked_dir / "live_watcher.json"
+    locked_gear = locked_dir / "equipped_gear.json"
+    locked_profile = locked_dir / "build_profile.json"
+    locked_session = locked_dir / "session_state.json"
+
+    denied_paths = {
+        str(hot_dir),
+        str(locked_manifest),
+        str(locked_config),
+        str(locked_watches),
+        str(locked_watcher),
+        str(locked_gear),
+        str(locked_profile),
+        str(locked_session),
+        str(hot_dir / "data" / "core_stats.json"),
+    }
+
+    orig_is_file = Path.is_file
+    orig_is_symlink = Path.is_symlink
+    orig_is_dir = Path.is_dir
+    orig_exists = Path.exists
+
+    def _deny_err(p: Path) -> PermissionError:
+        err = PermissionError(13, "Access is denied", str(p))
+        err.winerror = 5  # type: ignore[attr-defined]
+        return err
+
+    def _fake_is_file(self: Path) -> bool:
+        if str(self) in denied_paths:
+            raise _deny_err(self)
+        return orig_is_file(self)
+
+    def _fake_is_symlink(self: Path) -> bool:
+        if str(self) in denied_paths:
+            raise _deny_err(self)
+        return orig_is_symlink(self)
+
+    def _fake_is_dir(self: Path) -> bool:
+        if str(self) in denied_paths:
+            raise _deny_err(self)
+        return orig_is_dir(self)
+
+    def _fake_exists(self: Path, *, follow_symlinks: bool = True) -> bool:
+        if str(self) in denied_paths:
+            raise _deny_err(self)
+        return orig_exists(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "is_file", _fake_is_file)
+    monkeypatch.setattr(Path, "is_symlink", _fake_is_symlink)
+    monkeypatch.setattr(Path, "is_dir", _fake_is_dir)
+    monkeypatch.setattr(Path, "exists", _fake_exists)
+
+    updater = HotDataUpdater(hot_data_dir=hot_dir)
+    try:
+        assert updater.local_manifest() is None
+        assert updater.local_data_version() == ""
+        assert data_updater.resolve_data_file("core_stats.json", hot_data_dir=hot_dir) is None
+        updater.rollback_or_clear()
+    finally:
+        updater.close()
+
+    assert AppConfig.load(locked_config) == AppConfig()
+    assert LiveWatchStore(locked_watches).load() == []
+    watcher = LiveSearchWatcher(locked_watcher)
+    watcher.load()
+    assert watcher.rules == []
+    assert EquippedGearStore(locked_gear)._read_raw() == {}
+    assert load_build_profile(locked_profile) == BuildProfile()
+    assert load_snapshot(locked_session) is None
+

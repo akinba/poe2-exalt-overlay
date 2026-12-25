@@ -258,9 +258,9 @@ class LiveSearchWatcher:
 
     def load(self) -> None:
         """Load persisted watch rules if present; safely ignore missing/corrupt files."""
-        if not self.path.exists():
-            return
         try:
+            if not self.path.exists():
+                return
             raw = self.path.read_text(encoding="utf-8")
             data = json.loads(raw)
         except (OSError, json.JSONDecodeError, ValueError):

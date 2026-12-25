@@ -805,9 +805,9 @@ def save_build_profile(profile: BuildProfile, path: Path | None = None) -> Path:
 def load_build_profile(path: Path | None = None) -> BuildProfile:
     """Load BuildProfile from disk, returning a default profile if missing/corrupt."""
     target = get_build_profile_path(path)
-    if not target.exists():
-        return BuildProfile()
     try:
+        if not target.exists():
+            return BuildProfile()
         data = json.loads(target.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return BuildProfile()

@@ -21,6 +21,32 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.50.1",
+        date="2026-12-25",
+        title={
+            "tr": "hot_data\\.manifest.json WinError 5 Açılış Çökmesi Düzeltmesi",
+            "en": "hot_data\\.manifest.json WinError 5 Startup Crash Fix",
+            "zh": "修复 hot_data\\.manifest.json WinError 5 启动崩溃",
+        },
+        fixes={
+            "tr": [
+                "Antivirüs, Windows Defender veya NTFS izin kilidi nedeniyle hot_data\\.manifest.json dosyasında oluşan [WinError 5] Erişim engellendi açılış çökmesi giderildi; uygulama artık kilitli sıcak veri yerine güvenle gömülü veriye düşer.",
+                "Python 3.12'de PermissionError fırlatabilen Path.exists()/is_file()/is_dir()/is_symlink() kontrolleri tüm başlangıç yükleyicilerinde (config, kayıtlı canlı aramalar, watcher, ekipman, build profili ve oturum) koruma altına alındı.",
+                "Windows'ta sıcak veri güncelleme ve sıfırlama sırasında salt-okunur/gizli dosya öznitelikleri güvenli biçimde temizlenir.",
+            ],
+            "en": [
+                "Fixed the [WinError 5] Access Denied startup crash on hot_data\\.manifest.json caused by antivirus/Windows Defender locks or stale NTFS ACLs; the app now safely falls back to bundled data.",
+                "Guarded Path.exists()/is_file()/is_dir()/is_symlink() calls against PermissionError across all startup persistence loaders (config, saved live watches, watcher, equipped gear, build profile, and session snapshot).",
+                "Added best-effort clearing of Windows hidden/read-only file attributes during hot-data replacement and reset.",
+            ],
+            "zh": [
+                "修复了因杀毒软件/Windows Defender 锁定或 NTFS 权限异常导致的 hot_data\\.manifest.json [WinError 5] 拒绝访问启动崩溃；现已安全回退到内置数据。",
+                "对所有启动配置与状态加载器（设置、已保存实时搜索、监控规则、装备、流派配置与会话快照）的 Path.exists()/is_file()/is_dir()/is_symlink() 调用增加 PermissionError 防护。",
+                "在热数据替换与重置时增加尽力清除 Windows 隐藏/只读属性的处理。",
+            ],
+        },
+    ),
+    ChangelogEntry(
         version="1.50.0",
         date="2026-12-24",
         title={
