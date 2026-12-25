@@ -81,8 +81,6 @@ _WATCH_FALLBACK_COOLDOWN_S = 90.0
 _GLOBAL_POLL_MIN_GAP_S = 30.0
 _EXPIRY_CHECK_INTERVAL_MS = 90_000
 _WATCH_EXPIRY_COOLDOWN_S = 120.0
-_WS_PING_INTERVAL_MS = 45_000
-_WS_MAX_MISSED_PONGS = 2
 _WS_RECONNECT_DELAYS_MS: tuple[int, ...] = (5_000, 10_000, 20_000, 30_000, 60_000)
 _WS_RATE_LIMIT_DELAYS_MS: tuple[int, ...] = (15_000, 30_000, 60_000)
 _WS_HTTP_STATUS_RE = re.compile(
@@ -98,10 +96,30 @@ _WS_TRANSIENT_MARKERS: tuple[str, ...] = (
     "remote host closed",
     "connection refused",
     "connection reset",
+    "tls/ssl connection has been closed",
+    "connection has been closed",
+    "connection closed",
+    "ssl connection",
+    "broken pipe",
+    "host not found",
+    "operation timed out",
     "network",
     "temporary failure",
     "proxy",
     "ssl handshake failed",
+)
+_WS_TRANSIENT_SOCKET_ERRORS: tuple[QAbstractSocket.SocketError, ...] = (
+    QAbstractSocket.SocketError.RemoteHostClosedError,
+    QAbstractSocket.SocketError.ConnectionRefusedError,
+    QAbstractSocket.SocketError.HostNotFoundError,
+    QAbstractSocket.SocketError.SocketTimeoutError,
+    QAbstractSocket.SocketError.NetworkError,
+    QAbstractSocket.SocketError.SslHandshakeFailedError,
+    QAbstractSocket.SocketError.ProxyConnectionRefusedError,
+    QAbstractSocket.SocketError.ProxyConnectionClosedError,
+    QAbstractSocket.SocketError.ProxyConnectionTimeoutError,
+    QAbstractSocket.SocketError.SslInternalError,
+    QAbstractSocket.SocketError.TemporaryError,
 )
 
 
@@ -121,19 +139,23 @@ def _parse_ws_http_status(err_txt: str) -> int:
     return 0
 
 
-def _is_transient_ws_error(err_txt: str, http_status: int) -> bool:
+def _is_transient_ws_error(err_txt: str, http_status: int, socket_error: Any = None) -> bool:
     """Geçici sunucu/ağ kaynaklı ve otomatik yeniden bağlanılabilir WS hatası mı?"""
     if http_status in (401, 403):
+        return False
+    low = (err_txt or "").lower()
+    if "unauthorized" in low or "forbidden" in low or "www-authenticate" in low:
         return False
     if http_status == 429 or http_status in (408, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526):
         return True
     if 500 <= http_status < 600:
         return True
-    low = (err_txt or "").lower()
+    if socket_error in _WS_TRANSIENT_SOCKET_ERRORS:
+        return True
     return any(marker in low for marker in _WS_TRANSIENT_MARKERS)
 
 
-def _format_ws_error_code(err_txt: str, http_status: int) -> str:
+def _format_ws_error_code(err_txt: str, http_status: int, socket_error: Any = None) -> str:
     """Ham Qt QWebSocketPrivate mesajını sızdırmadan kısa ve anlaşılır kod etiketi üretir."""
     if http_status > 0:
         reasons = {
@@ -152,12 +174,33 @@ def _format_ws_error_code(err_txt: str, http_status: int) -> str:
         reason = reasons.get(http_status, "")
         return f"HTTP {http_status} ({reason})" if reason else f"HTTP {http_status}"
     low = (err_txt or "").lower()
-    if "timed out" in low or "timeout" in low:
+    if "timed out" in low or "timeout" in low or socket_error in (
+        QAbstractSocket.SocketError.SocketTimeoutError,
+        QAbstractSocket.SocketError.ProxyConnectionTimeoutError,
+    ):
         return "Timeout"
-    if "remote host closed" in low or "connection reset" in low:
+    if (
+        "remote host closed" in low
+        or "connection reset" in low
+        or "tls/ssl connection has been closed" in low
+        or "connection has been closed" in low
+        or "connection closed" in low
+        or socket_error in (
+            QAbstractSocket.SocketError.RemoteHostClosedError,
+            QAbstractSocket.SocketError.ProxyConnectionClosedError,
+        )
+    ):
         return "Connection Closed"
-    if "connection refused" in low:
+    if "connection refused" in low or socket_error in (
+        QAbstractSocket.SocketError.ConnectionRefusedError,
+        QAbstractSocket.SocketError.ProxyConnectionRefusedError,
+    ):
         return "Connection Refused"
+    if "ssl" in low or "tls" in low or socket_error in (
+        QAbstractSocket.SocketError.SslHandshakeFailedError,
+        QAbstractSocket.SocketError.SslInternalError,
+    ):
+        return "TLS/SSL Error"
     return "Network Error"
 
 _LIVE_CATEGORY_ITEMS: tuple[tuple[str, str], ...] = (
@@ -339,7 +382,6 @@ class LiveWatchSession:
     last_poll_mono: float = 0.0
     last_expiry_mono: float = 0.0
     ws_connected_mono: float = 0.0
-    ws_missed_pongs: int = 0
 
     # Kart UI referansları (bir kez oluşturulur, yerinde güncellenir)
     card_frame: QFrame | None = None
@@ -831,11 +873,6 @@ class LiveSearchWindow(QDialog):
         self._expiry_timer = QTimer(self)
         self._expiry_timer.setInterval(_EXPIRY_CHECK_INTERVAL_MS)
         self._expiry_timer.timeout.connect(self._on_expiry_timer_tick)
-
-        # Aktif WebSocket bağlantıları için RFC 6455 ping/pong keepalive
-        self._ws_ping_timer = QTimer(self)
-        self._ws_ping_timer.setInterval(_WS_PING_INTERVAL_MS)
-        self._ws_ping_timer.timeout.connect(self._on_ws_ping_tick)
 
         self._build_ui()
         self.retranslate_ui()
@@ -2116,13 +2153,6 @@ class LiveSearchWindow(QDialog):
                 self._expiry_timer.start()
         elif self._expiry_timer.isActive():
             self._expiry_timer.stop()
-
-        need_ping_timer = any(w.auth_ok and w.ws is not None for w in self._watches.values())
-        if need_ping_timer:
-            if not self._ws_ping_timer.isActive():
-                self._ws_ping_timer.start()
-        elif self._ws_ping_timer.isActive():
-            self._ws_ping_timer.stop()
 
     def add_polled_listings(
         self,
@@ -3615,35 +3645,7 @@ class LiveSearchWindow(QDialog):
         ws.disconnected.connect(lambda wid=watch_id: self._on_watch_disconnected(wid))
         ws.textMessageReceived.connect(lambda msg, wid=watch_id: self._on_ws_message(msg, watch_id=wid))
         ws.errorOccurred.connect(lambda err, wid=watch_id: self._on_watch_error(wid, err))
-        ws.pong.connect(lambda _elapsed, _payload, wid=watch_id: self._on_watch_pong(wid))
         return ws
-
-    def _on_watch_pong(self, watch_id: str) -> None:
-        sess = self._watches.get(watch_id)
-        if sess is not None:
-            sess.ws_missed_pongs = 0
-
-    def _on_ws_ping_tick(self) -> None:
-        for sess in list(self._watches.values()):
-            if not sess.auth_ok or sess.ws is None:
-                continue
-            try:
-                if sess.ws.state() != QAbstractSocket.SocketState.ConnectedState:
-                    continue
-            except Exception:
-                continue
-            if sess.ws_missed_pongs >= _WS_MAX_MISSED_PONGS:
-                sess.ws_missed_pongs = 0
-                try:
-                    sess.ws.close()
-                except Exception:
-                    pass
-                continue
-            sess.ws_missed_pongs += 1
-            try:
-                sess.ws.ping(b"ka")
-            except Exception:
-                pass
 
     def _cancel_watch_reconnect(self, sess: LiveWatchSession) -> None:
         if sess.reconnect_timer is not None:
@@ -3733,6 +3735,12 @@ class LiveSearchWindow(QDialog):
         sess.status_color = "#F3CA63"
         self._last_explicit_status = (sess.status_text, sess.status_color)
         self._refresh_watch_header(sess)
+        if isinstance(sess.ws, QWebSocket):
+            try:
+                if sess.ws.state() != QAbstractSocket.SocketState.UnconnectedState:
+                    sess.ws.abort()
+            except Exception:
+                pass
         sess.ws.open(req)
         self._sync_global_state()
 
@@ -3762,7 +3770,6 @@ class LiveSearchWindow(QDialog):
         sess.connected = True
         sess.auth_ok = False
         sess.ws_connected_mono = time.monotonic()
-        sess.ws_missed_pongs = 0
         sess.status_text = _tr("live.status.authenticating", "DOĞRULANIYOR…")
         sess.status_color = "#F3CA63"
         sess.last_ws_event = datetime.now().strftime("%H:%M:%S")
@@ -3795,7 +3802,7 @@ class LiveSearchWindow(QDialog):
         self._refresh_watch_header(sess)
         self._sync_global_state()
 
-    def _on_watch_error(self, watch_id: str, _err: Any) -> None:
+    def _on_watch_error(self, watch_id: str, err: Any = None) -> None:
         sess = self._watches.get(watch_id)
         if sess is None or sess.manual_stop:
             return
@@ -3819,7 +3826,7 @@ class LiveSearchWindow(QDialog):
             sess.ws_error_is_retry = False
             self._show_banner(t("live.err.http_403"), kind="error", show_settings=False)
         elif http_status == 429:
-            code_label = _format_ws_error_code(err_txt, http_status)
+            code_label = _format_ws_error_code(err_txt, http_status, socket_error=err)
             if not self._schedule_watch_reconnect(
                 sess,
                 delays_ms=_WS_RATE_LIMIT_DELAYS_MS,
@@ -3831,8 +3838,8 @@ class LiveSearchWindow(QDialog):
                 sess.last_ws_error = code_label
                 sess.ws_error_is_retry = False
                 self._show_banner(t("live.err.http_429"), kind="error", show_settings=False)
-        elif _is_transient_ws_error(err_txt, http_status):
-            code_label = _format_ws_error_code(err_txt, http_status)
+        elif _is_transient_ws_error(err_txt, http_status, socket_error=err):
+            code_label = _format_ws_error_code(err_txt, http_status, socket_error=err)
             if not self._schedule_watch_reconnect(
                 sess,
                 delays_ms=_WS_RECONNECT_DELAYS_MS,
@@ -3884,7 +3891,6 @@ class LiveSearchWindow(QDialog):
                 sess.query_id = self._query_id
 
         sess.last_ws_event = datetime.now().strftime("%H:%M:%S")
-        sess.ws_missed_pongs = 0
 
         if data.get("auth") is True:
             self._cancel_watch_reconnect(sess)

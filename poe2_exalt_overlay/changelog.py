@@ -21,6 +21,32 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.50.3",
+        date="2026-12-25",
+        title={
+            "tr": "WebSocket TLS/SSL Bağlantı Kopması & Otomatik Yeniden Bağlanma Düzeltmesi",
+            "en": "WebSocket TLS/SSL Close & Auto-Reconnect Fix",
+            "zh": "修复 WebSocket TLS/SSL 断开误报与自动重连",
+        },
+        fixes={
+            "tr": [
+                "`v1.50.2` ile eklenen istemci kaynaklı `ping(b'ka')` zamanlayıcısı kaldırıldı; Qt `QWebSocket` artık tarayıcılarla aynı şekilde yalnızca sunucunun ping karelerine yanıt vererek Windows TLS soketlerinin gereksiz kopmasını önler.",
+                "`The TLS/SSL connection has been closed` ve Qt `QAbstractSocket.SocketError` (ör. `RemoteHostClosedError`, `NetworkError`, `SocketTimeoutError`) hataları artık kalıcı `HATA` yerine geçici kopma olarak sınıflandırılıp üstel geri çekilmeyle otomatik yeniden bağlanır; bu sırada Akıllı Yedek Kontrol aktif kalır.",
+                "Yeniden bağlanmadan önce takılı kalmış `QWebSocket` durumları `abort()` ile temizlenir; `HTTP 401/403` kimlik hataları yeniden denenmeye devam etmez.",
+            ],
+            "en": [
+                "Removed the unsolicited client-initiated WebSocket `ping(b'ka')` timer added in `v1.50.2` so Qt `QWebSocket` behaves identically to browsers (only responding to server-sent PING frames) and avoids spurious disconnects on Windows TLS sockets.",
+                "Classified `The TLS/SSL connection has been closed` and Qt `QAbstractSocket.SocketError` values (such as `RemoteHostClosedError`, `NetworkError`, `SocketTimeoutError`) as transient disconnects with automatic exponential-backoff reconnect while keeping Smart Fallback Poll active.",
+                "Called `abort()` on stale non-unconnected `QWebSocket` instances before reopening while keeping `HTTP 401/403` strictly non-retryable.",
+            ],
+            "zh": [
+                "移除了 `v1.50.2` 中新增的客户端主动 WebSocket `ping(b'ka')` 定时器，使 Qt `QWebSocket` 与浏览器行为一致（仅响应服务端 PING），避免 Windows TLS 套接字被异常断开。",
+                "将 `The TLS/SSL connection has been closed` 以及 Qt `QAbstractSocket.SocketError`（如 `RemoteHostClosedError`、`NetworkError`、`SocketTimeoutError`）识别为临时断开并自动退避重连，同时保持智能备用轮询继续运行。",
+                "在重连前对处于异常状态的 `QWebSocket` 执行 `abort()` 清理，并继续禁止对 `HTTP 401/403` 自动重试。",
+            ],
+        },
+    ),
+    ChangelogEntry(
         version="1.50.2",
         date="2026-12-25",
         title={

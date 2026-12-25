@@ -1837,11 +1837,100 @@ def test_v1502_rate_limiter_account_rules_and_smart_fallback_poll() -> None:
     win._on_poll_timer_tick()
     assert poll_events == []
 
-    # Healthy WS watch ping/pong counter increments and resets on pong
-    s1.auth_ok = True
-    s1.ws_missed_pongs = 0
-    win._on_watch_pong(wid1)
-    assert s1.ws_missed_pongs == 0
+    # Client-initiated WS ping timer must not exist (browser-parity WebSocket behavior)
+    assert not hasattr(win, "_ws_ping_timer")
 
     win.close()
     set_language("tr")
+
+
+def test_v1503_tls_ssl_closed_auto_reconnects_and_401_does_not() -> None:
+    from PySide6.QtNetwork import QAbstractSocket
+    from poe2_exalt_overlay.i18n import t
+    from poe2_exalt_overlay.ui.live_search_window import (
+        _format_ws_error_code,
+        _is_transient_ws_error,
+    )
+
+    app = QApplication.instance() or QApplication([])
+    assert app is not None
+    set_language("tr")
+
+    # 1. Classifier + code label checks
+    assert _is_transient_ws_error("The TLS/SSL connection has been closed", 0) is True
+    assert _format_ws_error_code("The TLS/SSL connection has been closed", 0) == "Connection Closed"
+    assert (
+        _is_transient_ws_error("", 0, socket_error=QAbstractSocket.SocketError.RemoteHostClosedError)
+        is True
+    )
+    assert (
+        _is_transient_ws_error(
+            "HTTP 401 Unauthorized",
+            401,
+            socket_error=QAbstractSocket.SocketError.RemoteHostClosedError,
+        )
+        is False
+    )
+
+    # 2. LiveSearchWindow schedules auto-reconnect on TLS/SSL closed and recovers cleanly
+    class _TlsErrWS:
+        def __init__(self) -> None:
+            self.err_text = "The TLS/SSL connection has been closed"
+            self.open_calls = 0
+
+        def errorString(self) -> str:
+            return self.err_text
+
+        def state(self) -> QAbstractSocket.SocketState:
+            return QAbstractSocket.SocketState.UnconnectedState
+
+        def open(self, _req: object) -> None:
+            self.open_calls += 1
+
+        def close(self) -> None:
+            pass
+
+    win = LiveSearchWindow()
+    wid = win.add_or_update_watch(
+        "Conquerors",
+        "Q_TLS",
+        "https://pathofexile2.com/trade/search/poe2/Conquerors/Q_TLS/live",
+        "sess_tls",
+        label="Agnar",
+        query_payload={"query": {"name": "Agnar", "status": {"option": "available"}}},
+        auto_open=False,
+    )
+    sess = win._watches[wid]
+    sess.ws = _TlsErrWS()  # type: ignore[assignment]
+    win._on_ws_message(json.dumps({"auth": True}), watch_id=wid)
+    assert sess.auth_ok is True
+
+    # Emit Qt6 RemoteHostClosedError with Windows Schannel TLS close text
+    win._on_watch_error(wid, QAbstractSocket.SocketError.RemoteHostClosedError)
+    assert sess.reconnect_timer is not None and sess.reconnect_timer.isActive()
+    assert sess.status_text == t("live.status.reconnecting")
+    assert win.active_watch_count() == 1
+    assert "Connection Closed" in sess.last_ws_error
+    assert "TLS/SSL" not in win.banner_lbl.text()
+
+    # Subsequent disconnected signal keeps reconnect active
+    win._on_watch_disconnected(wid)
+    assert sess.reconnect_timer.isActive() is True
+    assert sess.status_text == t("live.status.reconnecting")
+
+    # Recovery clears error state & hides banner
+    win._on_ws_message(json.dumps({"auth": True}), watch_id=wid)
+    assert sess.auth_ok is True
+    assert sess.reconnect_attempts == 0
+    assert sess.last_ws_error == ""
+    assert win.banner_frame.isHidden() is True
+
+    # 401 stays strictly fatal / non-retryable even with RemoteHostClosedError
+    sess.ws.err_text = "HTTP 401 Unauthorized"
+    win._on_watch_error(wid, QAbstractSocket.SocketError.RemoteHostClosedError)
+    assert sess.status_text == "HTTP 401"
+    assert sess.reconnect_timer.isActive() is False
+
+    win.close()
+    set_language("tr")
+
