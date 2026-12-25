@@ -76,8 +76,13 @@ _MAX_WATCH_ROWS = 25
 _MAX_VISIBLE_TABLE_ROWS = 8
 _ROW_HEIGHT_PX = 30
 _TABLE_HDR_HEIGHT_PX = 25
-_POLL_INTERVAL_MS = 45_000
-_EXPIRY_CHECK_INTERVAL_MS = 60_000
+_POLL_INTERVAL_MS = 30_000
+_WATCH_FALLBACK_COOLDOWN_S = 90.0
+_GLOBAL_POLL_MIN_GAP_S = 30.0
+_EXPIRY_CHECK_INTERVAL_MS = 90_000
+_WATCH_EXPIRY_COOLDOWN_S = 120.0
+_WS_PING_INTERVAL_MS = 45_000
+_WS_MAX_MISSED_PONGS = 2
 _WS_RECONNECT_DELAYS_MS: tuple[int, ...] = (5_000, 10_000, 20_000, 30_000, 60_000)
 _WS_RATE_LIMIT_DELAYS_MS: tuple[int, ...] = (15_000, 30_000, 60_000)
 _WS_HTTP_STATUS_RE = re.compile(
@@ -331,6 +336,10 @@ class LiveWatchSession:
     ws_error_is_retry: bool = False
     needs_registration: bool = False
     registering: bool = False
+    last_poll_mono: float = 0.0
+    last_expiry_mono: float = 0.0
+    ws_connected_mono: float = 0.0
+    ws_missed_pongs: int = 0
 
     # Kart UI referansları (bir kez oluşturulur, yerinde güncellenir)
     card_frame: QFrame | None = None
@@ -806,6 +815,13 @@ class LiveSearchWindow(QDialog):
         self._empty_feed_table.hide()
         self.feed_table: QTableWidget = self._empty_feed_table
 
+        # Hız limiti farkındalıklı yedek yoklama durumu
+        self._rate_limit_provider: Any = None
+        self._search_cooldown_until: float = 0.0
+        self._fetch_cooldown_until: float = 0.0
+        self._last_auto_poll_mono: float = 0.0
+        self._last_auto_expiry_mono: float = 0.0
+
         # GGG WebSocket sessiz düşme durumuna karşı güvenli yedek kontrol zamanlayıcısı
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(_POLL_INTERVAL_MS)
@@ -815,6 +831,11 @@ class LiveSearchWindow(QDialog):
         self._expiry_timer = QTimer(self)
         self._expiry_timer.setInterval(_EXPIRY_CHECK_INTERVAL_MS)
         self._expiry_timer.timeout.connect(self._on_expiry_timer_tick)
+
+        # Aktif WebSocket bağlantıları için RFC 6455 ping/pong keepalive
+        self._ws_ping_timer = QTimer(self)
+        self._ws_ping_timer.setInterval(_WS_PING_INTERVAL_MS)
+        self._ws_ping_timer.timeout.connect(self._on_ws_ping_tick)
 
         self._build_ui()
         self.retranslate_ui()
@@ -1240,6 +1261,23 @@ class LiveSearchWindow(QDialog):
 
     def set_external_watch_starter(self, enabled: bool) -> None:
         self._has_external_watch_starter = bool(enabled)
+
+    def set_rate_limit_provider(self, provider: Any) -> None:
+        self._rate_limit_provider = provider
+
+    def _rate_limit_remaining(self, bucket: str, *, background: bool = True) -> float:
+        now = time.monotonic()
+        local_until = self._search_cooldown_until if bucket == "search" else self._fetch_cooldown_until
+        best = max(0.0, local_until - now)
+        provider = self._rate_limit_provider
+        if callable(provider):
+            try:
+                ext = float(provider(bucket, background=background))
+                if ext > best:
+                    best = ext
+            except Exception:
+                pass
+        return best
 
     def _normalized_watch_live_url(
         self,
@@ -1983,30 +2021,76 @@ class LiveSearchWindow(QDialog):
     def _on_poll_timer_tick(self) -> None:
         if not self._poll_enabled or not self._poesessid:
             return
+        if self._rate_limit_remaining("search", background=True) > 0.0:
+            return
+        now = time.monotonic()
+        if self._last_auto_poll_mono > 0.0 and (now - self._last_auto_poll_mono) < _GLOBAL_POLL_MIN_GAP_S:
+            return
+        eligible: list[tuple[float, str]] = []
         for wid, sess in list(self._watches.items()):
             if not self._is_watch_active(sess):
                 continue
             if sess.poll_in_flight or not isinstance(sess.payload, dict):
                 continue
-            if sess.status_text in ("HTTP 401", "HTTP 403"):
+            if sess.status_text in ("HTTP 401", "HTTP 403", "HTTP 429"):
                 continue
-            self.trigger_watch_poll(wid, force_show=False)
+            # Sağlıklı doğrulanmış WebSocket açıkken gereksiz HTTP arama isteği atma
+            if sess.auth_ok:
+                continue
+            # Yeni açılan WS bağlantısına doğrulama için kısa süre tanı
+            if (
+                sess.connected
+                and not sess.auth_ok
+                and sess.ws_connected_mono > 0.0
+                and (now - sess.ws_connected_mono) < 20.0
+            ):
+                continue
+            if sess.last_poll_mono > 0.0 and (now - sess.last_poll_mono) < _WATCH_FALLBACK_COOLDOWN_S:
+                continue
+            eligible.append((sess.last_poll_mono, wid))
+        if not eligible:
+            return
+        eligible.sort(key=lambda pair: pair[0])
+        _ts, chosen_wid = eligible[0]
+        chosen = self._watches.get(chosen_wid)
+        if chosen is None:
+            return
+        self._last_auto_poll_mono = now
+        chosen.last_poll_mono = now
+        self.trigger_watch_poll(chosen_wid, force_show=False)
 
     def _on_expiry_timer_tick(self) -> None:
         if not self._poesessid:
             return
+        if self._rate_limit_remaining("fetch", background=True) > 0.0:
+            return
+        now = time.monotonic()
+        eligible: list[tuple[float, str]] = []
         for wid, sess in list(self._watches.items()):
             if not self._is_watch_active(sess):
                 continue
             if sess.poll_in_flight or sess.expiry_check_in_flight:
                 continue
-            if sess.status_text in ("HTTP 401", "HTTP 403"):
+            if sess.status_text in ("HTTP 401", "HTTP 403", "HTTP 429"):
                 continue
-            # Yedek yoklama bu takibi zaten kapsıyorsa çift istek atma
-            if self._poll_enabled and isinstance(sess.payload, dict):
+            # Yedek yoklama bu takibi zaten kapsıyorsa (WS sağlıklı değilse) çift istek atma
+            if self._poll_enabled and isinstance(sess.payload, dict) and not sess.auth_ok:
                 continue
-            if self._active_listing_ids(sess):
-                self.check_watch_listings_expiry(wid, manual=False)
+            if not self._active_listing_ids(sess):
+                continue
+            if sess.last_expiry_mono > 0.0 and (now - sess.last_expiry_mono) < _WATCH_EXPIRY_COOLDOWN_S:
+                continue
+            eligible.append((sess.last_expiry_mono, wid))
+        if not eligible:
+            return
+        eligible.sort(key=lambda pair: pair[0])
+        _ts, chosen_wid = eligible[0]
+        chosen = self._watches.get(chosen_wid)
+        if chosen is None:
+            return
+        self._last_auto_expiry_mono = now
+        chosen.last_expiry_mono = now
+        self.check_watch_listings_expiry(chosen_wid, manual=False)
 
     def _on_poll_toggled(self, checked: bool) -> None:
         self._poll_enabled = bool(checked)
@@ -2024,7 +2108,7 @@ class LiveSearchWindow(QDialog):
         need_expiry_timer = bool(self._poesessid) and any(
             self._is_watch_active(w)
             and bool(self._active_listing_ids(w))
-            and (not self._poll_enabled or not isinstance(w.payload, dict))
+            and (w.auth_ok or not self._poll_enabled or not isinstance(w.payload, dict))
             for w in self._watches.values()
         )
         if need_expiry_timer:
@@ -2032,6 +2116,13 @@ class LiveSearchWindow(QDialog):
                 self._expiry_timer.start()
         elif self._expiry_timer.isActive():
             self._expiry_timer.stop()
+
+        need_ping_timer = any(w.auth_ok and w.ws is not None for w in self._watches.values())
+        if need_ping_timer:
+            if not self._ws_ping_timer.isActive():
+                self._ws_ping_timer.start()
+        elif self._ws_ping_timer.isActive():
+            self._ws_ping_timer.stop()
 
     def add_polled_listings(
         self,
@@ -2043,6 +2134,7 @@ class LiveSearchWindow(QDialog):
         force_show: bool = False,
         all_result_ids: list[str] | None = None,
         fresh_query_id: str = "",
+        rate_limit_wait_s: float = 0.0,
     ) -> int:
         """Yedek HTTP kontrolünden dönen en yeni ilanları işler; aktif ilanların süresini de uzlaştırır."""
         qid = (query_id or "").strip()
@@ -2054,13 +2146,26 @@ class LiveSearchWindow(QDialog):
         if target is None:
             return 0
 
+        now_mono = time.monotonic()
         target.poll_in_flight = False
+        target.last_poll_mono = now_mono
         target.last_poll_time = datetime.now().strftime("%H:%M:%S")
+        if rate_limit_wait_s > 0.0:
+            self._search_cooldown_until = max(
+                self._search_cooldown_until,
+                now_mono + float(rate_limit_wait_s),
+            )
         if error:
-            target.poll_error = error.strip()
+            err_clean = error.strip()
+            target.poll_error = err_clean
+            err_low = err_clean.lower()
+            if rate_limit_wait_s <= 0.0 and any(
+                tok in err_low for tok in ("429", "hız", "rate limit", "限流")
+            ):
+                self._search_cooldown_until = max(self._search_cooldown_until, now_mono + 60.0)
             self._refresh_watch_header(target)
             if force_show:
-                self.show_action_feedback(error.strip(), kind="error")
+                self.show_action_feedback(err_clean, kind="error")
             return 0
 
         target.poll_error = ""
@@ -2254,6 +2359,7 @@ class LiveSearchWindow(QDialog):
         error: str = "",
         manual: bool = False,
         watch_id: str | None = None,
+        rate_limit_wait_s: float = 0.0,
     ) -> int:
         sess: LiveWatchSession | None = None
         if watch_id and watch_id in self._watches:
@@ -2269,10 +2375,22 @@ class LiveSearchWindow(QDialog):
         if sess is None:
             return 0
 
+        now_mono = time.monotonic()
         sess.expiry_check_in_flight = False
+        sess.last_expiry_mono = now_mono
         sess.last_expiry_check_time = datetime.now().strftime("%H:%M:%S")
+        if rate_limit_wait_s > 0.0:
+            self._fetch_cooldown_until = max(
+                self._fetch_cooldown_until,
+                now_mono + float(rate_limit_wait_s),
+            )
 
         if error:
+            err_low = error.lower()
+            if rate_limit_wait_s <= 0.0 and any(
+                tok in err_low for tok in ("429", "hız", "rate limit", "限流")
+            ):
+                self._fetch_cooldown_until = max(self._fetch_cooldown_until, now_mono + 60.0)
             self._refresh_watch_header(sess)
             if manual:
                 self.show_action_feedback(error.strip(), kind="error")
@@ -2637,7 +2755,7 @@ class LiveSearchWindow(QDialog):
         self.poll_btn.setToolTip(
             _tr(
                 "live.btn.poll_tip",
-                "WebSocket sessiz kalırsa her 45sn'de bir yeni ilan kontrolü yapar: {state}",
+                "Akıllı Yedek Kontrol (hız limiti dostu): WebSocket koptuğunda veya yanıt vermediğinde otomatik HTTP kontrolü yapar; WebSocket bağlıyken gereksiz API isteği atmaz ({state})",
                 state=(on_txt if poll_on else off_txt),
             )
         )
@@ -3497,7 +3615,35 @@ class LiveSearchWindow(QDialog):
         ws.disconnected.connect(lambda wid=watch_id: self._on_watch_disconnected(wid))
         ws.textMessageReceived.connect(lambda msg, wid=watch_id: self._on_ws_message(msg, watch_id=wid))
         ws.errorOccurred.connect(lambda err, wid=watch_id: self._on_watch_error(wid, err))
+        ws.pong.connect(lambda _elapsed, _payload, wid=watch_id: self._on_watch_pong(wid))
         return ws
+
+    def _on_watch_pong(self, watch_id: str) -> None:
+        sess = self._watches.get(watch_id)
+        if sess is not None:
+            sess.ws_missed_pongs = 0
+
+    def _on_ws_ping_tick(self) -> None:
+        for sess in list(self._watches.values()):
+            if not sess.auth_ok or sess.ws is None:
+                continue
+            try:
+                if sess.ws.state() != QAbstractSocket.SocketState.ConnectedState:
+                    continue
+            except Exception:
+                continue
+            if sess.ws_missed_pongs >= _WS_MAX_MISSED_PONGS:
+                sess.ws_missed_pongs = 0
+                try:
+                    sess.ws.close()
+                except Exception:
+                    pass
+                continue
+            sess.ws_missed_pongs += 1
+            try:
+                sess.ws.ping(b"ka")
+            except Exception:
+                pass
 
     def _cancel_watch_reconnect(self, sess: LiveWatchSession) -> None:
         if sess.reconnect_timer is not None:
@@ -3615,6 +3761,8 @@ class LiveSearchWindow(QDialog):
         self._cancel_watch_reconnect(sess)
         sess.connected = True
         sess.auth_ok = False
+        sess.ws_connected_mono = time.monotonic()
+        sess.ws_missed_pongs = 0
         sess.status_text = _tr("live.status.authenticating", "DOĞRULANIYOR…")
         sess.status_color = "#F3CA63"
         sess.last_ws_event = datetime.now().strftime("%H:%M:%S")
@@ -3736,6 +3884,7 @@ class LiveSearchWindow(QDialog):
                 sess.query_id = self._query_id
 
         sess.last_ws_event = datetime.now().strftime("%H:%M:%S")
+        sess.ws_missed_pongs = 0
 
         if data.get("auth") is True:
             self._cancel_watch_reconnect(sess)

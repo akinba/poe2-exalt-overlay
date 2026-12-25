@@ -1657,3 +1657,191 @@ def test_v150_saved_live_watches_store_restore_paused_and_manual_start(tmp_path)
     set_language("tr")
 
 
+def test_v1502_rate_limiter_account_rules_and_smart_fallback_poll() -> None:
+    import pytest
+    from poe2_exalt_overlay.i18n import t
+    from poe2_exalt_overlay.trade_client import (
+        RateLimiter,
+        RateLimitWaitError,
+        _format_http_error,
+        format_rate_wait_duration,
+    )
+    from poe2_exalt_overlay.ui.live_search_window import (
+        _GLOBAL_POLL_MIN_GAP_S,
+        _WATCH_FALLBACK_COOLDOWN_S,
+    )
+
+    app = QApplication.instance() or QApplication([])
+    assert app is not None
+
+    # 1. Human-readable long duration formatting across TR/EN/ZH + HTTP 429 formatting
+    set_language("tr")
+    assert format_rate_wait_duration(3487) == "58 dk 7 sn"
+    assert format_rate_wait_duration(3660) == "1 sa 1 dk"
+    resp_429 = httpx.Response(429, headers={"Retry-After": "3487"})
+    err_tr = _format_http_error(resp_429, "trade.search_err")
+    assert "429" in err_tr and "58 dk 7 sn" in err_tr and "3487" not in err_tr
+
+    set_language("en")
+    assert format_rate_wait_duration(3487) == "58m 7s"
+    err_en = _format_http_error(resp_429, "trade.search_err")
+    assert "429" in err_en and "58m 7s" in err_en
+
+    set_language("zh")
+    assert format_rate_wait_duration(3487) == "58分7秒"
+    err_zh = _format_http_error(resp_429, "trade.search_err")
+    assert "429" in err_zh and "58分7秒" in err_zh
+
+    set_language("tr")
+
+    # 2. Multi-rule Ip + Account parsing with Retry-After + background 60% ceiling
+    lim_bg = RateLimiter()
+    lim_bg.update_from_headers(
+        "search",
+        httpx.Headers(
+            {
+                "X-Rate-Limit-Rules": "Ip,Account",
+                "X-Rate-Limit-Ip": "10:10:60",
+                "X-Rate-Limit-Ip-State": "1:10:0",
+                "X-Rate-Limit-Account": "60:300:1800,100:3600:3600",
+                "X-Rate-Limit-Account-State": "10:300:0,65:3600:0",
+            }
+        ),
+        status_code=200,
+    )
+    # Interactive allowed (65 < 99 and 10 < 59), background blocked (65 >= 60 ceiling)
+    lim_bg.check("search", background=False)
+    with pytest.raises(RateLimitWaitError):
+        lim_bg.check("search", background=True)
+
+    # Near-limit Account rule (59/60) blocks interactive calls too even though IP is 1/10
+    lim_acct = RateLimiter()
+    lim_acct.update_from_headers(
+        "search",
+        httpx.Headers(
+            {
+                "X-Rate-Limit-Rules": "Ip,Account",
+                "X-Rate-Limit-Ip": "10:10:60",
+                "X-Rate-Limit-Ip-State": "1:10:0",
+                "X-Rate-Limit-Account": "60:300:1800,100:3600:3600",
+                "X-Rate-Limit-Account-State": "59:300:0,65:3600:0",
+            }
+        ),
+        status_code=200,
+    )
+    with pytest.raises(RateLimitWaitError):
+        lim_acct.check("search", background=False)
+
+    # Retry-After: 3487 formats friendly Turkish duration
+    lim_ra = RateLimiter()
+    lim_ra.update_from_headers(
+        "search",
+        httpx.Headers({"Retry-After": "3487"}),
+        status_code=429,
+    )
+    with pytest.raises(RateLimitWaitError) as exc_info:
+        lim_ra.check("search", background=False)
+    msg_ra = str(exc_info.value)
+    assert "58 dk" in msg_ra and "3487" not in msg_ra
+
+    # in-flight reserve() prevents parallel burst past safety margin
+    lim_res = RateLimiter()
+    lim_res.update_from_headers(
+        "search",
+        httpx.Headers(
+            {
+                "X-Rate-Limit-Ip": "3:10:60",
+                "X-Rate-Limit-Ip-State": "1:10:0",
+            }
+        ),
+        status_code=200,
+    )
+    with lim_res.reserve("search", background=False):
+        with pytest.raises(RateLimitWaitError):
+            lim_res.check("search", background=False)
+    lim_res.check("search", background=False)
+
+    # 3. Smart Fallback Polling: skips healthy WS, round-robins degraded watches, pauses on cooldown
+    import time as _time
+
+    win = LiveSearchWindow()
+    poll_events: list[tuple[str, str, bool]] = []
+    win.poll_watch_requested.connect(lambda lg, qid, _pl, force: poll_events.append((lg, qid, force)))
+
+    p1 = {"query": {"name": "Agnar", "status": {"option": "available"}}}
+    p2 = {"query": {"name": "Painter's Servant", "status": {"option": "available"}}}
+    wid1 = win.add_or_update_watch(
+        "Conquerors", "Q1", "https://pathofexile2.com/trade/search/poe2/Conquerors/Q1/live",
+        "sess_1", label="Agnar 1", query_payload=p1, auto_open=False,
+    )
+    wid2 = win.add_or_update_watch(
+        "Conquerors", "Q2", "https://pathofexile2.com/trade/search/poe2/Conquerors/Q2/live",
+        "sess_1", label="Agnar 2", query_payload=p2, auto_open=False,
+    )
+    s1, s2 = win._watches[wid1], win._watches[wid2]
+
+    # Both watches authenticated & healthy -> 0 automatic polls
+    win._on_ws_message(json.dumps({"auth": True}), watch_id=wid1)
+    win._on_ws_message(json.dumps({"auth": True}), watch_id=wid2)
+    win._on_poll_timer_tick()
+    assert poll_events == []
+
+    # Manual trigger still works while WS is healthy
+    win.trigger_watch_poll(wid1, force_show=True)
+    assert len(poll_events) == 1 and poll_events[0] == ("Conquerors", "Q1", True)
+    poll_events.clear()
+    s1.poll_in_flight = False
+
+    # Both watches degraded (auth_ok=False, connected=False, reconnecting)
+    s1.connected = False
+    s1.auth_ok = False
+    s2.connected = False
+    s2.auth_ok = False
+    s1.status_text = t("live.status.reconnecting")
+    s2.status_text = t("live.status.reconnecting")
+    s1.registering = True
+    s2.registering = True
+    s1.last_poll_mono = 0.0
+    s2.last_poll_mono = 0.0
+    win._last_auto_poll_mono = 0.0
+
+    win._on_poll_timer_tick()
+    assert len(poll_events) == 1
+    first_qid = poll_events[0][1]
+    assert first_qid in ("Q1", "Q2")
+
+    # Calling immediately again within global gap emits 0 polls
+    win._on_poll_timer_tick()
+    assert len(poll_events) == 1
+
+    # After global gap elapses, round-robin picks the OTHER watch
+    win._last_auto_poll_mono = _time.monotonic() - (_GLOBAL_POLL_MIN_GAP_S + 2.0)
+    win._on_poll_timer_tick()
+    assert len(poll_events) == 2
+    assert poll_events[1][1] != first_qid
+
+    # Recording a long rate_limit_wait_s pauses auto-polling completely
+    poll_events.clear()
+    s1.poll_in_flight = False
+    s2.poll_in_flight = False
+    s1.last_poll_mono = _time.monotonic() - (_WATCH_FALLBACK_COOLDOWN_S + 5.0)
+    s2.last_poll_mono = _time.monotonic() - (_WATCH_FALLBACK_COOLDOWN_S + 5.0)
+    win._last_auto_poll_mono = _time.monotonic() - (_GLOBAL_POLL_MIN_GAP_S + 5.0)
+    win.add_polled_listings("Q1", [], error="HTTP 429", rate_limit_wait_s=3487.0)
+    win._on_poll_timer_tick()
+    assert poll_events == []
+
+    # External rate_limit_provider returning > 0 also blocks auto-polling
+    win._search_cooldown_until = 0.0
+    win.set_rate_limit_provider(lambda bucket, background=True: 120.0 if bucket == "search" else 0.0)
+    win._on_poll_timer_tick()
+    assert poll_events == []
+
+    # Healthy WS watch ping/pong counter increments and resets on pong
+    s1.auth_ok = True
+    s1.ws_missed_pongs = 0
+    win._on_watch_pong(wid1)
+    assert s1.ws_missed_pongs == 0
+
+    win.close()
+    set_language("tr")

@@ -21,6 +21,35 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.50.2",
+        date="2026-12-25",
+        title={
+            "tr": "GGG Trade2 1 Saatlik Hız Limiti (3600 sn) ve Akıllı Yedek Kontrol Düzeltmesi",
+            "en": "GGG Trade2 1-Hour Rate Limit (3600s) & Smart Fallback Poll Fix",
+            "zh": "GGG Trade2 1 小时限流 (3600秒) 与智能备用轮询修复",
+        },
+        fixes={
+            "tr": [
+                "WebSocket bağlantısı sağlıklı ve doğrulanmışken (`WS: doğrulandı ✓`) her 45 saniyede bir tüm takiplere paralel HTTP arama isteği atan yedek yoklama davranışı düzeltildi: Akıllı Yedek Kontrol artık yalnızca WS koptuğunda/yanıt vermediğinde ve sırayla (tek seferde 1 takip, en az 30sn ara / takip başına 90sn) çalışır.",
+                "`RateLimiter` artık `X-Rate-Limit-Rules`, `X-Rate-Limit-Account`, `X-Rate-Limit-Client` ve `X-Rate-Limit-Ip` kurallarını birlikte izler; 60sn/300sn/3600sn pencerelerini doğru hesaplar, eşzamanlı istekleri `reserve()` ile korur ve arka plan kontrolleri için %60 kota tavanı uygulayarak etkileşimli aramalarınızı korur.",
+                "Aktif WebSocket bağlantıları için RFC 6455 ping/pong keepalive (45sn) eklendi; donan bağlantılar otomatik kapatılıp yeniden bağlanır.",
+                "Uzun hız limiti bekleme süreleri artık ham saniye (`3487 sn`) yerine okunabilir biçimde (`58 dk 7 sn` / `1 sa 5 dk`) gösterilir ve bekleme süresince yedek kontroller otomatik duraklatılır.",
+            ],
+            "en": [
+                "Fixed unconditional 45s parallel HTTP fallback polling while WebSocket was already healthy and verified: Smart Fallback Poll now polls only when WS disconnects or stalls, strictly round-robin (1 watch per tick, 30s global gap / 90s per-watch cooldown).",
+                "Upgraded `RateLimiter` to track `X-Rate-Limit-Rules` including `Account`, `Client`, and `Ip` headers across long sliding windows (60s/300s/3600s), added in-flight `reserve()` guards, and enforced a 60% background ceiling so polling never starves interactive searches.",
+                "Added RFC 6455 WebSocket ping/pong keepalive (45s) to detect silently dropped connections and trigger automatic reconnect + fallback polling.",
+                "Formatted long rate-limit wait durations in human-readable form (e.g. `58m 7s` instead of `3487s`) and paused background polling and watcher ticks until cooldown clears.",
+            ],
+            "zh": [
+                "修复了 WebSocket 已正常连接并验证时仍每 45 秒并行发送备用 HTTP 搜索请求的问题：智能备用轮询现仅在 WS 断开或无响应时按轮询方式执行（每次仅 1 个监控，全局间隔 ≥30 秒 / 单个监控 ≥90 秒）。",
+                "升级 `RateLimiter`，同时解析 `X-Rate-Limit-Rules` 及 `Account`、`Client`、`Ip` 多窗口限流规则（60秒/300秒/3600秒），新增并发 `reserve()` 保护并为后台请求设置 60% 配额上限。",
+                "新增 RFC 6455 WebSocket ping/pong 保活检测（45 秒），及时发现静默断连并触发自动重连与备用轮询。",
+                "将较长的限流等待时间格式化为易读格式（如 `58分7秒` 而非 `3487秒`），并在冷却期间自动暂停备用轮询与后台监控。",
+            ],
+        },
+    ),
+    ChangelogEntry(
         version="1.50.1",
         date="2026-12-25",
         title={

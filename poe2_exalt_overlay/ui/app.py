@@ -281,6 +281,7 @@ class PoE2OverlayController(QObject):
         self.overlay = OverlayWindow()
         self.live_search_win = LiveSearchWindow()
         self.live_search_win.set_catalog_provider(self.matcher)
+        self.live_search_win.set_rate_limit_provider(self.trade.limiter.remaining_wait)
         self.live_search_win.new_ids_received.connect(self._fetch_live_search_ids)
         self.live_search_win.poll_watch_requested.connect(self._poll_live_search_watch)
         self.live_search_win.verify_listings_requested.connect(self._verify_live_search_listings)
@@ -867,6 +868,8 @@ class PoE2OverlayController(QObject):
         rates = self._shop_rates or self.economy.get_rates(league)
         if rates is None:
             return
+        if self.trade.limiter.remaining_wait("search", background=True) > 0.0:
+            return
         self._watcher_in_flight = True
 
         def _task() -> TradeSearchResult:
@@ -876,6 +879,7 @@ class PoE2OverlayController(QObject):
                 rates,
                 max_listings=10,
                 exclude_account=self.config.account_name,
+                background=True,
             )
 
         def _done(result: TradeSearchResult) -> None:
@@ -2180,6 +2184,7 @@ class PoE2OverlayController(QObject):
                 rates=rates,
                 max_listings=10,
                 exclude_account=self.config.account_name,
+                background=not force_show,
             )
 
         def _done(res: TradeSearchResult) -> None:
@@ -2196,6 +2201,7 @@ class PoE2OverlayController(QObject):
                     force_show=force_show,
                     all_result_ids=res.all_result_ids,
                     fresh_query_id=res.query_id,
+                    rate_limit_wait_s=self.trade.limiter.remaining_wait("search", background=False),
                 )
 
         def _err(msg: str) -> None:
@@ -2206,6 +2212,7 @@ class PoE2OverlayController(QObject):
                     [],
                     error=msg,
                     force_show=force_show,
+                    rate_limit_wait_s=self.trade.limiter.remaining_wait("search", background=False),
                 )
 
         self._spawn(_task, _done, _err)
@@ -2236,6 +2243,7 @@ class PoE2OverlayController(QObject):
                 rates=rates,
                 query_payload=payload,
                 exclude_account=self.config.account_name,
+                background=not manual,
             )
 
         def _done(out: tuple[dict[str, TradeListing], set[str], str]) -> None:
@@ -2247,6 +2255,7 @@ class PoE2OverlayController(QObject):
                     expired_ids=expired_ids,
                     error=err,
                     manual=manual,
+                    rate_limit_wait_s=self.trade.limiter.remaining_wait("fetch", background=False),
                 )
 
         def _err(msg: str) -> None:
@@ -2257,6 +2266,7 @@ class PoE2OverlayController(QObject):
                     expired_ids=set(),
                     error=msg,
                     manual=manual,
+                    rate_limit_wait_s=self.trade.limiter.remaining_wait("fetch", background=False),
                 )
 
         self._spawn(_task, _done, _err)
