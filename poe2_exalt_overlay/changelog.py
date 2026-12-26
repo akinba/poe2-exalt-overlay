@@ -21,6 +21,46 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.55.1",
+        date="2026-12-26",
+        title={
+            "tr": "Saqawal Efektif DPS ve Aldur Element Dönüştürücü Rune İyileştirmeleri",
+            "en": "Saqawal Effective DPS & Aldur Element-Transform Rune Refinements",
+            "zh": "Saqawal 等效 DPS 与 Aldur 元素转换符文优化",
+        },
+        features={
+            "tr": [
+                "**`Saqawal's Rune of the Sky` Efektif DPS ve Meta Sıralaması**: `\"of all Elements\"` kalıbı 3 element × oran (**silahlarda +%15**, **Wand/Staff'ta +%21 efektif DPS**) olarak hesaplanır; `fire`/`cold`/`lightning`/`ele` etiketleriyle Build DNA sıralamasına ve `weapon`/`wand`/`staff` meta listesine eklendi.",
+                "**Aldur Element Dönüştürücü Rune Desteği**: `Ire of Aldur`, `Breath of Aldur`, `Passion of Aldur` ve `Betrayal of Aldur` artık eşyadaki eşleşen modlara göre **`Fire → Lightning`** benzeri dönüşüm özeti gösterir ve uyumlu Build DNA'da `★` ile üst sıralara önerilir.",
+                "Wand ve Staff gibi büyücü silahlarında yerel olmayan `Gain #% as Extra Damage` etkileri artık `~+%21 Extra Dmg` önizlemesi ve skor katkısı üretir.",
+            ],
+            "en": [
+                "**`Saqawal's Rune of the Sky` Effective DPS & Meta Ranking**: `\"of all Elements\"` is now calculated across all 3 elements (**+15% eff. DPS on weapons**, **+21% on Wands/Staves**), tagged with `fire`/`cold`/`lightning`/`ele`, and added to `weapon`/`wand`/`staff` meta sets.",
+                "**Aldur Element-Transform Runes**: `Ire`, `Breath`, `Passion`, and `Betrayal of Aldur` now display clear transform summaries (e.g. **`Fire → Lightning`**), receive matching Build DNA priority boosts (`★`), and properly reflect `transform` tags.",
+                "Added caster Extra-Damage delta previews (`~+21% Extra Dmg`) and ranking boosts for Wands and Staves.",
+            ],
+            "zh": [
+                "**`Saqawal's Rune of the Sky` 等效 DPS 与热门排序**：正确按三元素合计计算 `\"of all Elements\"`（**武器 +15%**，**法杖/魔杖 +21% 等效 DPS**），补齐 `fire`/`cold`/`lightning`/`ele` 标签并加入 `weapon`/`wand`/`staff` 热门列表。",
+                "**Aldur 元素转换符文识别**：`Ire`、`Breath`、`Passion` 与 `Betrayal of Aldur` 现可显示直观转换摘要（如 **`Fire → Lightning`**），在匹配流派 DNA 时获得优先推荐（`★`）。",
+                "为法杖和魔杖增加非本地 `Gain #% as Extra Damage` 的 `~+21% Extra Dmg` 预览与评分加成。",
+            ],
+        },
+        fixes={
+            "tr": [
+                "**Kalıcı `Socket-bound` ve Rare-Only Uyarısı**: `Socket-bound` uyarı metni *\"çıkarılamaz VE başka öğeyle değiştirilemez (kalıcıdır)\"* olarak düzeltildi; Aldur dönüştürücü Rune'lar Rare olmayan eşyalarda **`Sadece Rare`** uyarısı verip geriye düşürülür.",
+                "`_estimate_extra_pct()` artık koşullu (`per ...`) veya yoldaş/minyon satırlarını yanlışlıkla silah DPS'ine eklemiyor.",
+            ],
+            "en": [
+                "**Accurate `Socket-bound` & Rare-Only Warnings**: Updated `Socket-bound` warnings to reflect that socket-bound items cannot be extracted OR overwritten (permanent), and gated Aldur transform runes with a Rare-only warning and ranking penalty on non-Rare items.",
+                "Tightened `_estimate_extra_pct()` to ignore conditional (`per ...`) and non-self (`Minions/Companions`) lines.",
+            ],
+            "zh": [
+                "**修正永久 `Socket-bound` 与仅限稀有警告**：更新提示说明 `Socket-bound` 物品既无法取出也无法被覆盖替换，并为非稀有物品上的 Aldur 转换符文增加 `仅限 Rare` 警告与降权。",
+                "收紧 `_estimate_extra_pct()`，忽略条件型（`per ...`）及非自身（召唤/伙伴）词缀。",
+            ],
+        },
+    ),
+    ChangelogEntry(
         version="1.55.0",
         date="2026-12-26",
         title={

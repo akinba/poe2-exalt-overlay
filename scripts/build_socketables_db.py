@@ -41,7 +41,7 @@ _TAG_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
     ("cold", ("cold damage", "freeze", "chill", "cold resistance")),
     ("lightning", ("lightning damage", "shock", "electrocute", "lightning resistance")),
     ("chaos", ("chaos damage", "poison", "wither", "chaos resistance")),
-    ("ele", ("elemental damage", "elemental resistance", "elemental ailment", "elemental skills", "elemental")),
+    ("ele", ("elemental damage", "elemental resistance", "elemental ailment", "elemental skills", "elemental", "of all elements", "of a random element")),
     ("attack", ("attack speed", "attack damage", "attacks with this weapon", "attack skill", "accuracy", "bow attacks", "melee", "slam", "strike", "grenade", "projectile")),
     ("spell", ("spell damage", "cast speed", "spell skill", "arcane surge", "meta skill", "curse", "mark", "focus")),
     ("crit", ("critical hit", "critical damage", "crit")),
@@ -84,6 +84,16 @@ def _infer_tags(mods: list[str]) -> list[str]:
     for tag, keywords in _TAG_PATTERNS:
         if any(kw in blob for kw in keywords):
             tags.add(tag)
+    if "of all elements" in blob:
+        tags.update(("fire", "cold", "lightning", "ele"))
+    if "equivalent lightning modifiers" in blob:
+        tags.update(("lightning", "ele", "transform"))
+    if "equivalent cold modifiers" in blob:
+        tags.update(("cold", "ele", "transform"))
+    if "equivalent fire modifiers" in blob:
+        tags.update(("fire", "ele", "transform"))
+    if "equivalent chaos modifiers" in blob:
+        tags.update(("chaos", "transform"))
     if not tags:
         tags.add("utility")
     return sorted(tags)

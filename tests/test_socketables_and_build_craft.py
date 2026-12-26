@@ -133,7 +133,9 @@ def _mock_quotes() -> list[EconomyQuote]:
         _q("Idol of Sirrius", "Idols", 64.0, ch7=18.2),
         _q("Rabbit Idol", "Idols", 32.0, ch7=5.4),
         _q("Amanamu's Gaze", "Abyss", 190.0, div=0.555, ch7=22.0),
-        _q("Breath of Aldur", "Runes", 120.0, ch7=-5.0),
+        _q("Breath of Aldur", "Runes", 2.3, ch7=-5.0),
+        _q("Ire of Aldur", "Runes", 1.5, ch7=1.2),
+        _q("Saqawal's Rune of the Sky", "Runes", 23.2, ch7=11.4),
         _q("Farrul's Rune of the Hunt", "Runes", 140.0, ch7=8.8),
         _q("Preserved Jawbone", "Abyss", 6.0),
         _q("Omen of the Liege", "Ritual", 14.0),
@@ -358,6 +360,102 @@ def test_omen_ilvl_65_gate_and_faction_mapping() -> None:
 
     plan_ltng = advisor.build_craft_plan(bow, quotes=quotes, rates=rates, goal="lightning")
     assert any(r.currency_name == "Omen of the Sovereign" for r in plan_ltng.recommendations)
+
+
+def test_saqawal_extra_dmg_and_aldur_transform_refinements() -> None:
+    reset_socketables_cache()
+    db = load_socketables_db()
+    quotes = _mock_quotes()
+    qmap = build_socketable_quote_map(quotes)
+    rates = _mock_rates()
+
+    sky = db["Saqawal's Rune of the Sky"]
+    ire = db["Ire of Aldur"]
+    assert {"ele", "fire", "cold", "lightning"}.issubset(sky.slots["weapon"].tags)
+    assert {"ele", "lightning", "transform"}.issubset(ire.slots["weapon"].tags)
+
+    # 1) Weapon: Saqawal's Rune of the Sky -> 5% x 3 = +15% eff DPS (340.4 * 1.15 ≈ 391.5)
+    sword = parse_item_text(SAMPLE_RUNE_BITE)
+    _, sky_wpn_eff = match_socketable_for_item(sword, sky)  # type: ignore[misc]
+    sim_sky = simulate_socket_loadout(sword, [(sky, sky_wpn_eff)], quotes_by_name=qmap, rates=rates)
+    assert sim_sky.delta_pct == pytest.approx(15.0, abs=0.2)
+    assert sim_sky.weapon_after is not None
+    assert sim_sky.weapon_after["eff_dps"] == pytest.approx(391.5, abs=0.5)
+
+    # 2) Rare Wand: Saqawal's Rune of the Sky -> 7% x 3 = +21% Extra Dmg & meta
+    wand = parse_item_text("""Item Class: Wands
+Rarity: Rare
+Storm Spindle
+Attuned Wand
+--------
+Requirements:
+Level: 60
+Int: 98
+--------
+Sockets: S
+--------
+Item Level: 72
+--------
++40% increased Spell Damage
++2 to Level of all Lightning Spell Skills
+""")
+    wand_opts = rank_socketables_for_item(
+        wand,
+        quotes=quotes,
+        rates=rates,
+        item_goal="caster",
+        effective_sockets=1,
+    )
+    sky_wand = next(o for o in wand_opts if o.item.name == "Saqawal's Rune of the Sky")
+    assert sky_wand.is_meta is True
+    assert sky_wand.delta_pct == pytest.approx(21.0, abs=0.2)
+    assert "+21% Extra Dmg" in sky_wand.delta_summary
+
+    # 3) Ire of Aldur on Rare Fire-modded sword with Lightning Build DNA
+    ltng_prof = BuildProfile(
+        name="Lightning Test",
+        preset_key="deadeye_lightning",
+        damage_types=["lightning"],
+        playstyle_tags=["hit", "crit", "shock"],
+        defence_layers=["life", "evasion"],
+    )
+    sword_opts = rank_socketables_for_item(
+        sword,
+        quotes=quotes,
+        rates=rates,
+        build_profile=ltng_prof,
+        direction_mode="build",
+        effective_sockets=2,
+    )
+    sky_sw = next(o for o in sword_opts if o.item.name == "Saqawal's Rune of the Sky")
+    assert sky_sw.is_meta is True
+    assert sky_sw.delta_pct == pytest.approx(15.0, abs=0.2)
+
+    ire_sw = next(o for o in sword_opts if o.item.name == "Ire of Aldur")
+    assert ire_sw.delta_summary == "Fire → Lightning"
+    assert "Fire → Lightning" in ire_sw.fixes_build_gap
+    assert any("Kalıcı" in w for w in ire_sw.warnings)
+
+    _, ire_wpn_eff = match_socketable_for_item(sword, ire)  # type: ignore[misc]
+    sim_ire = simulate_socket_loadout(sword, [(ire, ire_wpn_eff)], quotes_by_name=qmap, rates=rates)
+    assert any("değiştirilemez" in w for w in sim_ire.warnings)
+
+    # 4) Unique sword: Aldur transform gets Rare-only warning & lower score
+    uniq_sword = parse_item_text(SAMPLE_RUNE_BITE.replace("Rarity: Rare", "Rarity: Unique"))
+    uniq_opts = rank_socketables_for_item(
+        uniq_sword,
+        quotes=quotes,
+        rates=rates,
+        build_profile=ltng_prof,
+        direction_mode="build",
+        effective_sockets=2,
+    )
+    ire_uniq = next(o for o in uniq_opts if o.item.name == "Ire of Aldur")
+    assert any("Rare" in w for w in ire_uniq.warnings)
+    assert ire_uniq.score < ire_sw.score
+
+    sim_uniq = simulate_socket_loadout(uniq_sword, [(ire, ire_wpn_eff)], quotes_by_name=qmap, rates=rates)
+    assert any("Rare" in w for w in sim_uniq.warnings)
 
 
 def test_ui_build_dna_craft_dual_mode_socketables_and_previews() -> None:

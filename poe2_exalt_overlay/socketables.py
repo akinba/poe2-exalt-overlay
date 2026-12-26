@@ -41,9 +41,15 @@ _FLAT_ARMOUR_RE = re.compile(r"^\+?(\d+(?:\.\d+)?)\s+to\s+Armour$", re.IGNORECAS
 _FLAT_EVASION_RE = re.compile(r"^\+?(\d+(?:\.\d+)?)\s+to\s+Evasion(?:\s+Rating)?$", re.IGNORECASE)
 _FLAT_ES_RE = re.compile(r"^\+?(\d+(?:\.\d+)?)\s+to\s+maximum\s+Energy\s+Shield$", re.IGNORECASE)
 _EXTRA_DMG_RE = re.compile(
-    r"Gain\s+(\d+(?:\.\d+)?)%\s+of\s+Damage\s+as\s+Extra\s+(Physical|Fire|Cold|Lightning|Chaos|Damage\s+of\s+a\s+random\s+Element)",
+    r"Gain\s+(\d+(?:\.\d+)?)%\s+of\s+(?:Physical\s+)?Damage\s+as\s+Extra\s+(Physical|Fire|Cold|Lightning|Chaos|Damage\s+of\s+a\s+random\s+Element|Damage\s+of\s+all\s+Elements)",
     re.IGNORECASE,
 )
+_ALDUR_TRANSFORM_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
+    "ire of aldur": ("lightning", ("fire", "cold")),
+    "breath of aldur": ("cold", ("fire", "lightning")),
+    "passion of aldur": ("fire", ("cold", "lightning")),
+    "betrayal of aldur": ("chaos", ("fire", "cold", "lightning")),
+}
 _RES_SINGLE_RE = re.compile(r"\+(\d+(?:\.\d+)?)%\s+to\s+(Fire|Cold|Lightning|Chaos)\s+Resistance", re.IGNORECASE)
 _RES_ALL_ELE_RE = re.compile(r"\+(\d+(?:\.\d+)?)%\s+to\s+all\s+Elemental\s+Resistances", re.IGNORECASE)
 _FLAT_SPIRIT_RE = re.compile(r"\+(\d+(?:\.\d+)?)\s+to\s+Spirit\b", re.IGNORECASE)
@@ -76,6 +82,17 @@ _META_POPULAR_BY_SLOT: dict[str, set[str]] = {
         "Soul Core of Quipolatl", "Soul Core of Topotante", "Soul Core of Citaqualotl",
         "Soul Core of Azcapa", "Farrul's Rune of the Hunt", "Fenumus' Rune of Agony",
         "Citaqualotl's Soul Core of Foulness", "Idol of the Sycophant",
+        "Saqawal's Rune of the Sky",
+    },
+    "wand": {
+        "Saqawal's Rune of the Sky", "Hedgewitch Assandra's Rune of Wisdom",
+        "Greater Storm Rune", "Greater Desert Rune", "Greater Glacial Rune",
+        "Idol of the Sycophant",
+    },
+    "staff": {
+        "Saqawal's Rune of the Sky", "Hedgewitch Assandra's Rune of Wisdom",
+        "Greater Storm Rune", "Greater Desert Rune", "Greater Glacial Rune",
+        "Idol of the Sycophant",
     },
     "body armour": {
         "Greater Iron Rune", "Iron Rune", "Soul Core of Citaqualotl",
@@ -540,9 +557,16 @@ def _extract_non_local_summary(mods: list[str]) -> list[str]:
 def _estimate_extra_pct(mods: list[str]) -> float:
     total = 0.0
     for ln in mods:
-        m = _EXTRA_DMG_RE.search(ln)
+        s = (ln or "").strip()
+        low = s.lower()
+        if not low.startswith("gain ") or " per " in low:
+            continue
+        m = _EXTRA_DMG_RE.search(s)
         if m:
-            total += float(m.group(1))
+            val = float(m.group(1))
+            if "all elements" in m.group(2).lower():
+                val *= 3.0
+            total += val
     return total
 
 
@@ -601,6 +625,7 @@ def _collect_loadout_warnings(
     counts: dict[str, int] = {}
     ancient_names: list[str] = []
     has_socket_bound = False
+    has_aldur_transform = False
     max_req = 0
 
     for sock, eff in chosen:
@@ -613,6 +638,8 @@ def _collect_loadout_warnings(
             ancient_names.append(sock.name)
         if eff.socket_bound:
             has_socket_bound = True
+        if _norm_key(sock.name) in _ALDUR_TRANSFORM_MAP:
+            has_aldur_transform = True
         if eff.level_req > max_req:
             max_req = eff.level_req
 
@@ -621,7 +648,9 @@ def _collect_loadout_warnings(
             f"⚠ Ancient Augment Limit 1: {', '.join(ancient_names)} ortak Limit: 1 paylaşır."
         )
     if has_socket_bound:
-        warns.append("ℹ Socket-bound: Orb of Extraction ile çıkarılamaz (yalnızca ezilir).")
+        warns.append("⚠ Socket-bound: Bir kez takıldığında çıkarılamaz VE başka öğeyle değiştirilemez (kalıcıdır).")
+    if has_aldur_transform and (item.rarity or "").strip().lower() != "rare":
+        warns.append("⚠ Yalnızca Rare (Nadir) eşyalara takılabilir (Unique/Magic/Normal desteklenmez).")
 
     ref_lv = int(char_level or 0)
     if ref_lv <= 0:
@@ -898,6 +927,13 @@ def rank_socketables_for_item(
     sockets_n = max(1, int(effective_sockets or 1))
     is_weapon = item.weapon is not None
     is_armour = item.armour is not None and (item.armour.armour + item.armour.evasion + item.armour.energy_shield) > 0
+    is_rare_item = (item.rarity or "").strip().lower() == "rare"
+    build_dmg_types = {
+        str(x).strip().lower()
+        for x in (getattr(build_profile, "damage_types", None) or [])
+        if str(x).strip()
+    }
+    item_non_rune_blob = " ".join(m.clean_text.lower() for m in item.mods if m.origin != ModOrigin.RUNE)
 
     options: list[SocketableOption] = []
     for sock in db.values():
@@ -933,28 +969,43 @@ def rank_socketables_for_item(
         delta_summary = sim.delta_summary
         delta_pct = sim.delta_pct
         delta_metric = "dps" if is_weapon else ("def" if is_armour else "stat")
-        if not is_weapon and abs(delta_pct) < 0.05:
-            extras: list[str] = []
-            if stats["ms"] > 0:
-                extras.append(f"+{stats['ms'] * max_copies:.0f}% MS")
-            if stats["life"] > 0:
-                extras.append(f"+{stats['life'] * max_copies:.0f} Life")
-            if stats["life_pct"] > 0:
-                extras.append(f"+{stats['life_pct'] * max_copies:.0f}% Life")
-            if stats["spirit"] > 0:
-                extras.append(f"+{stats['spirit'] * max_copies:.0f} Spirit")
-            if stats["rarity"] > 0:
-                extras.append(f"+{stats['rarity'] * max_copies:.0f}% Rarity")
-            res_bits = [
-                f"+{stats[rk] * max_copies:.0f}% {rk[:4].title()}"
-                for rk in ("fire", "cold", "lightning", "chaos")
-                if stats[rk] > 0
-            ]
-            if res_bits:
-                extras.extend(res_bits[:2])
-            if extras:
-                delta_summary = ", ".join(extras)
-                delta_metric = "stat"
+        aldur_info = _ALDUR_TRANSFORM_MAP.get(_norm_key(sock.name))
+        matched_srcs: list[str] = []
+        if aldur_info is not None:
+            target_ele, src_eles = aldur_info
+            matched_srcs = [s for s in src_eles if s in item_non_rune_blob]
+            shown_srcs = matched_srcs if matched_srcs else list(src_eles)
+            delta_summary = f"{'/'.join(s.title() for s in shown_srcs)} → {target_ele.title()}"
+            delta_metric = "stat"
+        elif not is_weapon and abs(delta_pct) < 0.05:
+            extra_pct = _estimate_extra_pct(list(eff.mods))
+            if extra_pct > 0:
+                total_extra = round(extra_pct * max_copies, 1)
+                delta_summary = f"~+{total_extra:.0f}% Extra Dmg"
+                delta_pct = total_extra
+                delta_metric = "dps"
+            else:
+                extras: list[str] = []
+                if stats["ms"] > 0:
+                    extras.append(f"+{stats['ms'] * max_copies:.0f}% MS")
+                if stats["life"] > 0:
+                    extras.append(f"+{stats['life'] * max_copies:.0f} Life")
+                if stats["life_pct"] > 0:
+                    extras.append(f"+{stats['life_pct'] * max_copies:.0f}% Life")
+                if stats["spirit"] > 0:
+                    extras.append(f"+{stats['spirit'] * max_copies:.0f} Spirit")
+                if stats["rarity"] > 0:
+                    extras.append(f"+{stats['rarity'] * max_copies:.0f}% Rarity")
+                res_bits = [
+                    f"+{stats[rk] * max_copies:.0f}% {rk[:4].title()}"
+                    for rk in ("fire", "cold", "lightning", "chaos")
+                    if stats[rk] > 0
+                ]
+                if res_bits:
+                    extras.extend(res_bits[:2])
+                if extras:
+                    delta_summary = ", ".join(extras)
+                    delta_metric = "stat"
 
         # Skor: etiket uyumu + gerçek yerel artış + Build açığı kapama + meta + bütçe dengesi
         score = 0.0
@@ -964,6 +1015,8 @@ def rank_socketables_for_item(
             score += min(45.0, delta_pct * 2.2)
         elif is_armour and delta_pct > 0:
             score += min(30.0, delta_pct * 1.1)
+        elif not is_weapon and delta_metric == "dps" and delta_pct > 0:
+            score += min(35.0, delta_pct * 1.6)
 
         if is_shaman and eff.bonded:
             score += 22.0
@@ -981,6 +1034,22 @@ def rank_socketables_for_item(
                 gain_sp = stats["spirit"] * max_copies
                 gap_parts.append(f"Spirit +{gain_sp:.0f} (-{sp_def})")
                 score += 48.0
+
+        row_warns: list[str] = []
+        if aldur_info is not None:
+            target_ele, _src_eles = aldur_info
+            if not is_rare_item:
+                row_warns.append("Sadece Rare")
+                score -= 35.0
+            elif matched_srcs and (
+                eff_goal == target_ele
+                or (direction_mode == "build" and target_ele in build_dmg_types)
+            ):
+                score += 42.0
+                gap_parts.append(
+                    f"{'/'.join(s.title() for s in matched_srcs)} → {target_ele.title()} dönüşümü"
+                )
+
         if gap_parts:
             fixes_gap = " · ".join(gap_parts)
 
@@ -1004,13 +1073,12 @@ def rank_socketables_for_item(
             value_score = 0.0
 
         # Tekli satır uyarıları (duplicate limit çakışmasını burada gösterme; tek adet/max_copies için göster)
-        row_warns: list[str] = []
         if eff.limit == 1:
             row_warns.append("Limit: 1")
         if eff.limit_id == "AncientAugment":
             row_warns.append("Ancient (Ortak Limit: 1)")
         if eff.socket_bound:
-            row_warns.append("Socket-bound")
+            row_warns.append("Socket-bound (Kalıcı)")
         ref_lv = char_level if char_level > 0 else int(item.req_level or 0)
         if eff.level_req > 0 and ref_lv > 0 and eff.level_req > ref_lv:
             row_warns.append(f"Lv {eff.level_req}+")
