@@ -9,6 +9,7 @@ from PySide6.QtCore import QStringListModel, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCompleter,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -37,6 +38,7 @@ from ..smart_search_presets import (
     strip_suggestion_suffix,
 )
 from ..stat_matcher import WEIGHTED_SPIRIT_STAT_ID
+from .passive_tree_dialog import PassiveTreePickerDialog
 from .theme import DarkDoubleSpinBox
 
 
@@ -415,6 +417,19 @@ class SharedStatFilterRow(QWidget):
         self.option_edit.hide()
         lay.addWidget(self.option_edit, 1)
 
+        self.option_tree_btn = QPushButton("🌳")
+        self.option_tree_btn.setFixedSize(26, 26)
+        self.option_tree_btn.setToolTip(t("dash.upg.anoint_tree_tip"))
+        self.option_tree_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.option_tree_btn.setStyleSheet(
+            "QPushButton { padding: 0px; font-size: 12px; color: #F5D47A; "
+            "background: #241D13; border: 1px solid #C89B3C; border-radius: 4px; }"
+            "QPushButton:hover { border-color: #FFE591; background: #362A18; }"
+        )
+        self.option_tree_btn.clicked.connect(self._on_pick_option_tree_clicked)
+        self.option_tree_btn.hide()
+        lay.addWidget(self.option_tree_btn)
+
         self.option_paste_btn = QPushButton("📋")
         self.option_paste_btn.setFixedSize(26, 26)
         self.option_paste_btn.setToolTip(t("dash.upg.anoint_paste_tip"))
@@ -478,6 +493,7 @@ class SharedStatFilterRow(QWidget):
         self.min_spin.setVisible(not self._option_mode)
         self.max_spin.setVisible(not self._option_mode)
         self.option_edit.setVisible(self._option_mode)
+        self.option_tree_btn.setVisible(self._option_mode)
         self.option_paste_btn.setVisible(self._option_mode)
         if self._option_mode and not self._notable_by_display:
             self._update_option_suggestions("", preserve_selection=True)
@@ -529,6 +545,25 @@ class SharedStatFilterRow(QWidget):
             nb = resolve_notable_from_text(text)
         if nb is not None:
             self._apply_notable(nb)
+
+    def _on_pick_option_tree_clicked(self) -> None:
+        dlg = PassiveTreePickerDialog(
+            self,
+            initial_notable_id=self._option_id,
+            allow_any=True,
+        )
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        if dlg.picked_any:
+            self._option_id = None
+            self._option_text = ""
+            self.option_edit.blockSignals(True)
+            self.option_edit.clear()
+            self.option_edit.blockSignals(False)
+            self.option_edit.setToolTip(t("dash.upg.anoint_any_tip"))
+            self.changed.emit()
+        elif dlg.selected_notable is not None:
+            self._apply_notable(dlg.selected_notable)
 
     def _on_paste_option_clicked(self) -> None:
         cb = QApplication.clipboard()
@@ -687,6 +722,7 @@ class SharedStatFilterRow(QWidget):
         self.min_spin.setSpecialValueText(t("live.flt.min_ph"))
         self.max_spin.setSpecialValueText(t("live.flt.max_ph"))
         self.option_edit.setPlaceholderText(t("live.flt.anoint_ph"))
+        self.option_tree_btn.setToolTip(t("dash.upg.anoint_tree_tip"))
         self.option_paste_btn.setToolTip(t("dash.upg.anoint_paste_tip"))
 
 

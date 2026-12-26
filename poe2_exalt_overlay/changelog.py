@@ -21,6 +21,46 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.54.0",
+        date="2026-12-26",
+        title={
+            "tr": "Görsel Etkileşimli Pasif Yetenek Ağacı Anoint Seçici",
+            "en": "Visual Interactive Passive Skill Tree Anoint Picker",
+            "zh": "可视化交互天赋树涂油选择器",
+        },
+        features={
+            "tr": [
+                "Yükseltme Bul'daki Anoint satırına (`✦ Herhangi` ve `📋 Pasif Yapıştır` arasına) **`🌳 Ağaçtan Seç`** butonu eklendi; ayrıca Canlı Arama Stüdyosu (`SharedStatFilterRow`) `Allocates #` satırına kompakt **`🌳`** butonu eklendi.",
+                "PoE 2 1.0 Pasif Yetenek Ağacı geometrisi (4.515 düğüm, 5.199 eğrisel PoB2 bağlantısı, **960/960 anointable Notable**, 6 sınıf başlangıç bölgesi ve Keystone bilgi etiketleri) tamamen çevrimdışı olarak `passive_tree_map.json` (213 KB) içinde paketlendi ve sıcak veri yenilemesine bağlandı.",
+                "`PassiveTreePickerDialog` tuvalinde fareyle sürükleme (pan), imleç odaklı yakınlaştırma (zoom), canlı EN/TR/efekt/yağ/Node ID arama, hızlı kategori çipleri (`Spirit / Mana`, `Elemental`, `Krit / Hasar`, `Can / ES / Zırh`, `Hız / Kaos / Minion`) ve 6 sınıf bölgesine tek tıkla atlama eklendi.",
+                "Eşleşen düğümler ağaçta altın parıltıyla vurgulanır; sağdaki Inspector kartında seçili/üzerine gelinen düğümün EN/TR adı, renkli Liquid Emotion yağ rozetleri, tam etkileri, bölge etiketi ve Node ID gösterilir. Çift tıklamayla doğrudan seçilir veya `✦ Herhangi Bir Anoint` seçilebilir.",
+            ],
+            "en": [
+                "Added a **`🌳 Pick on Tree`** button directly inside the Upgrade Finder Anoint bar (between `✦ Any` and `📋 Paste Passive`), plus a compact **`🌳`** picker button on `Allocates #` rows in Live Search Studio (`SharedStatFilterRow`).",
+                "Bundled offline PoE 2 1.0 Passive Skill Tree geometry (`passive_tree_map.json`, 213 KB: 4,515 nodes, 5,199 curved PoB2 orbit-arc connectors, **960/960 anointable Notables**, 6 class regions, and Keystone reference metadata) with hot-data cache reload support.",
+                "The interactive `PassiveTreePickerDialog` provides smooth drag-pan, cursor-centered wheel zoom, live EN/TR/effect/oil/Node ID search with golden constellation highlights, quick category chips, and 6 one-click class-region jumps.",
+                "Hovering or selecting any node updates the right-side Inspector card (EN/TR name, color-coded Liquid Emotion oil badges, full effects, region, and Node ID); double-clicking confirms immediately, and `✦ Any Anoint` is available at the bottom.",
+            ],
+            "zh": [
+                "在升级查找涂油栏（`✦ 任意` 与 `📋 粘贴天赋` 之间）新增 **`🌳 天赋树选择`** 按钮，并在实时监控工作室（`SharedStatFilterRow`）的 `Allocates #` 行新增紧凑型 **`🌳`** 按钮。",
+                "内置离线 PoE 2 1.0 天赋树几何数据（`passive_tree_map.json`，213 KB：4,515 个节点、5,199 条 PoB2 弧线连接、**960/960 可涂油核心天赋**、6 大职业起始区域及基石天赋参考信息），并接入热数据重载。",
+                "`PassiveTreePickerDialog` 支持平滑拖动平移、以光标为中心的滚轮缩放、EN/TR/效果/蒸馏情绪/节点 ID 实时搜索高亮、快捷分类标签以及 6 个职业区域一键跳转。",
+                "悬停或选中任意节点时右侧详情卡实时显示名称、彩色蒸馏情绪徽章、完整效果、区域与节点 ID；双击可直接确认，底部同时提供 `✦ 任意涂油` 快捷选择。",
+            ],
+        },
+        fixes={
+            "tr": [
+                "Windows DPI ölçeklendirmesinde `Özel Affix / Mod Ara` (`ModeTabBtn`) butonunun seçili durumda son harfinin hafifçe kesilmesini önlemek için sabit `font-weight: 700` ve daha geniş yatay dolgu uygulandı.",
+            ],
+            "en": [
+                "Fixed slight Windows DPI text clipping on the checked `ModeTabBtn` (`Özel Affix / Mod Ara`) by keeping `font-weight: 700` consistent in the base style and slightly increasing horizontal padding.",
+            ],
+            "zh": [
+                "统一 `ModeTabBtn` 基础与选中状态的 `font-weight: 700` 并略微增加水平内边距，修复 Windows DPI 缩放下按钮文字轻微裁切的问题。",
+            ],
+        },
+    ),
+    ChangelogEntry(
         version="1.53.0",
         date="2026-12-26",
         title={

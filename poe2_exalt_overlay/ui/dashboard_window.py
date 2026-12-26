@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QCompleter,
+    QDialog,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -108,6 +109,7 @@ from ..upgrade_finder import SLOT_ITEM_CLASSES, SLOT_ORDER, UpgradeFinder, summa
 from ..win_hook import IS_WINDOWS, set_window_topmost
 from .item_preview_popup import ItemPreviewPopup, _get_icon_fetcher
 from .paperdoll_widget import EquipmentPaperdollWidget
+from .passive_tree_dialog import PassiveTreePickerDialog
 from .search_studio import SharedCorruptToggle
 from .sparkline import PriceHistoryChartWidget
 from .tabs.ascendancy_tab import AscendancyTabWidget, DEFAULT_RESULTS_COL_WIDTHS
@@ -1622,7 +1624,7 @@ class DashboardWindow(QMainWindow):
         self.upg_anoint_combo.setEditable(True)
         self.upg_anoint_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.upg_anoint_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.upg_anoint_combo.setMinimumWidth(200)
+        self.upg_anoint_combo.setMinimumWidth(160)
         self.upg_anoint_combo.setFixedHeight(26)
         an_edit = self.upg_anoint_combo.lineEdit()
         if an_edit is not None:
@@ -1650,6 +1652,18 @@ class DashboardWindow(QMainWindow):
         )
         self.upg_anoint_any_btn.clicked.connect(self._add_anoint_any)
         an_lay.addWidget(self.upg_anoint_any_btn)
+
+        self.upg_anoint_tree_btn = QPushButton(t("dash.upg.anoint_tree_btn"))
+        self.upg_anoint_tree_btn.setToolTip(t("dash.upg.anoint_tree_tip"))
+        self.upg_anoint_tree_btn.setFixedHeight(26)
+        self.upg_anoint_tree_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.upg_anoint_tree_btn.setStyleSheet(
+            "QPushButton { background:#241D13; border:1px solid #C89B3C; border-radius:4px; "
+            "color:#F5D47A; font-size:11px; font-weight:700; padding:0px 9px; }"
+            "QPushButton:hover { background:#362A18; border-color:#FFE591; color:#FFF6D6; }"
+        )
+        self.upg_anoint_tree_btn.clicked.connect(self._on_open_passive_tree_clicked)
+        an_lay.addWidget(self.upg_anoint_tree_btn)
 
         self.upg_anoint_paste_btn = QPushButton(t("dash.upg.anoint_paste_btn"))
         self.upg_anoint_paste_btn.setToolTip(t("dash.upg.anoint_paste_tip"))
@@ -2853,6 +2867,8 @@ class DashboardWindow(QMainWindow):
                 an_edit.setPlaceholderText(t("dash.upg.anoint_ph"))
             self.upg_anoint_any_btn.setText(t("dash.upg.anoint_any_btn"))
             self.upg_anoint_any_btn.setToolTip(t("dash.upg.anoint_any_tip"))
+            self.upg_anoint_tree_btn.setText(t("dash.upg.anoint_tree_btn"))
+            self.upg_anoint_tree_btn.setToolTip(t("dash.upg.anoint_tree_tip"))
             self.upg_anoint_paste_btn.setText(t("dash.upg.anoint_paste_btn"))
             self.upg_anoint_paste_btn.setToolTip(t("dash.upg.anoint_paste_tip"))
             self.upg_anoint_add_btn.setText(t("dash.upg.anoint_add_btn"))
@@ -4129,6 +4145,20 @@ class DashboardWindow(QMainWindow):
         if hasattr(self, "upg_anoint_combo"):
             self.upg_anoint_combo.setEditText("")
         self.set_upgrade_status(t("dash.upg.anoint_added", name=disp), kind="info")
+
+    def _on_open_passive_tree_clicked(self) -> None:
+        active_ids: set[int] = {
+            int(fw.row.option_id)
+            for fw in self._custom_filter_widgets
+            if fw.row.stat_id == ANOINTS_ENCHANT_STAT_ID and fw.row.option_id is not None
+        }
+        dlg = PassiveTreePickerDialog(self, preselect_ids=active_ids, allow_any=True)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        if dlg.picked_any:
+            self._add_anoint_any()
+        elif dlg.selected_notable is not None:
+            self._add_anoint_notable(dlg.selected_notable)
 
     def _on_paste_anoint_clicked(self) -> None:
         cb = QApplication.clipboard()

@@ -629,10 +629,10 @@ QPushButton#ModeTabBtn {
     background-color: transparent;
     border: 1px solid transparent;
     border-radius: 4px;
-    padding: 4px 12px;
+    padding: 4px 14px;
     color: #8D96A8;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 700;
 }
 
 QPushButton#ModeTabBtn:hover {
