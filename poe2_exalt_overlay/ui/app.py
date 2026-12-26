@@ -38,8 +38,9 @@ from ..craft_advisor import CraftAdvisor, load_craft_pools
 from ..data_updater import DataUpdateInfo, HotDataUpdater
 from ..dump_triage import triage_items, triage_map_by_id
 from ..economy_client import EconomyClient
-from ..i18n import set_language, slot_label, t
+from ..i18n import get_language, set_language, slot_label, t
 from ..icon_resolver import get_icon_resolver
+from ..item_details import ItemDetailsClient
 from ..item_parser import parse_item_text, reset_base_item_class_cache
 from ..live_watcher import LiveSearchWatcher, WatchRule, clamp_poll_interval
 from ..live_watches_store import LiveWatchStore
@@ -311,6 +312,8 @@ class PoE2OverlayController(QObject):
             self.config.alerts_high_divines,
         )
         self.dashboard = DashboardWindow(self.config)
+        self.item_details = ItemDetailsClient()
+        self.dashboard.set_item_details_client(self.item_details)
         self.dashboard.set_item_name_catalog(self.matcher.all_item_names())
         self.dashboard.set_stat_catalog_provider(self.matcher)
         self.dashboard.set_data_pack_version(self.data_updater.local_data_version())
@@ -319,6 +322,7 @@ class PoE2OverlayController(QObject):
         self.cheatsheet = CheatSheetOverlay()
         self._last_market_quotes: list[EconomyQuote] = []
         self._market_filter_seq: int = 0
+        self._market_live_req_seq: int = 0
         self._last_shop_audits: list[ShopItemAudit] = []
         self._watcher = LiveSearchWatcher(get_config_dir() / "live_watcher.json")
         self._watcher.load()
@@ -431,6 +435,7 @@ class PoE2OverlayController(QObject):
         self.dashboard.market_hideout_requested.connect(
             lambda lst: self._travel_to_hideout(lst, source="market")
         )
+        self.dashboard.market_item_detail_requested.connect(self._fetch_market_item_detail)
         self.dashboard.open_live_market_requested.connect(self._open_live_market_studio)
         self.dashboard.settings_saved.connect(self._apply_settings)
         self.dashboard.layout_changed.connect(self._save_ui_layout)
@@ -1434,6 +1439,25 @@ class PoE2OverlayController(QObject):
         )
         return active, quote_obj, payload
 
+    def _fetch_market_item_detail(self, quote_obj: EconomyQuote) -> None:
+        if quote_obj is None:
+            return
+        lang = get_language()
+        cache_key = ItemDetailsClient.cache_key(quote_obj, lang)
+
+        def _task():
+            return self.item_details.fetch_item_details(quote_obj, lang)
+
+        def _done(parsed_item) -> None:
+            if hasattr(self.dashboard, "set_market_item_detail_preview"):
+                self.dashboard.set_market_item_detail_preview(cache_key, parsed_item)
+
+        def _err(_msg: str) -> None:
+            if hasattr(self.dashboard, "set_market_item_detail_preview"):
+                self.dashboard.set_market_item_detail_preview(cache_key, None)
+
+        self._spawn(_task, _done, _err)
+
     def _run_market_live_search(
         self,
         raw_query: str,
@@ -1441,6 +1465,8 @@ class PoE2OverlayController(QObject):
         instant_only: bool,
     ) -> None:
         q_clean = (raw_query or "").strip()
+        self._market_live_req_seq += 1
+        req_seq = self._market_live_req_seq
         extra = (
             self.dashboard.get_market_extra_filters()
             if hasattr(self.dashboard, "get_market_extra_filters")
@@ -1471,6 +1497,8 @@ class PoE2OverlayController(QObject):
             return res, quote_obj, u_name, extracted_opts
 
         def _done(out: tuple) -> None:
+            if req_seq != self._market_live_req_seq:
+                return
             res, quote_obj, u_name, extracted_opts = out
             if res.error:
                 self._maybe_flag_api_maintenance(res.error)
@@ -1488,6 +1516,8 @@ class PoE2OverlayController(QObject):
                 )
 
         def _err(msg: str) -> None:
+            if req_seq != self._market_live_req_seq:
+                return
             self._maybe_flag_api_maintenance(msg)
             err_res = TradeSearchResult(
                 query_id="",

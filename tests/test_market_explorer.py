@@ -627,3 +627,167 @@ def test_unique_roll_filter_bar_and_extraction(tmp_path: Path) -> None:
         set_language(prev_lang)
 
 
+def test_market_detail_hover_preview_and_isolation() -> None:
+    """Hovering market_detail_icon shows full PoE 2 tooltip, ignores stale listings, and live-updates."""
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QEnterEvent
+    from PySide6.QtWidgets import QApplication
+
+    from poe2_exalt_overlay.i18n import get_language, set_language
+    from poe2_exalt_overlay.item_details import ItemDetailsClient, parse_poe2db_item_html
+    from poe2_exalt_overlay.models import ItemMod, ModOrigin, ParsedItem, TradeListing, TradeSearchResult
+    from poe2_exalt_overlay.ui.dashboard_window import DashboardWindow
+    from poe2_exalt_overlay.ui.theme import DARK_QSS
+
+    app = QApplication.instance() or QApplication([])
+    prev_lang = get_language()
+    set_language("tr")
+    try:
+        win = DashboardWindow(AppConfig())
+        win.setStyleSheet(DARK_QSS)
+        win.resize(1280, 820)
+        win.tabs.setCurrentIndex(0)
+
+        rune_quote = EconomyQuote(
+            name="Emergent Vigour",
+            base_type="Emergent Vigour",
+            category="Runes",
+            exalted_value=5193.0,
+            divine_value=15.1,
+            chaos_value=372.3,
+            change_7d=12.4,
+            volume_exalted=167070.0,
+            sparkline=[-5.0, -2.0, 1.0, 4.0, 8.0, 10.0, 12.4],
+        )
+        pragmatism_quote = EconomyQuote(
+            name="Pragmatism",
+            base_type="Maji Platemail",
+            category="UniqueArmours",
+            exalted_value=4500.0,
+            divine_value=13.0,
+            chaos_value=320.0,
+        )
+        # Capture requested item details signals (no GGG Trade2 search triggered!)
+        detail_reqs: list[EconomyQuote] = []
+        win.market_item_detail_requested.connect(detail_reqs.append)
+        live_reqs: list[str] = []
+        win.market_live_search_requested.connect(lambda q, _obj, _inst: live_reqs.append(q))
+
+        win.set_market_rows([rune_quote, pragmatism_quote])
+
+        # First simulate a previous live search for Pragmatism
+        prag_item = ParsedItem(
+            raw_text="",
+            item_class="Body Armours",
+            rarity="Unique",
+            name="Pragmatism",
+            base_type="Maji Platemail",
+            mods=[
+                ItemMod(
+                    raw_text="+17% to Chaos Resistance",
+                    clean_text="+17% to Chaos Resistance",
+                    origin=ModOrigin.EXPLICIT,
+                )
+            ],
+        )
+        prag_lst = TradeListing(
+            listing_id="P1",
+            seller="ExileOld",
+            indexed="",
+            age_text="3m",
+            original_amount=13.0,
+            original_currency="divine",
+            exalted_value=4500.0,
+            divine_value=13.0,
+            item_name="Pragmatism",
+            parsed_item=prag_item,
+        )
+        win.set_market_live_result(
+            TradeSearchResult(query_id="Q_PRAG", total=5, trade_url="", listings=[prag_lst]),
+            matched_quote=pragmatism_quote,
+            query_text="Pragmatism",
+        )
+
+        # Now single-click Emergent Vigour
+        win._show_market_quote_detail(rune_quote)
+        win.show()
+        app.processEvents()
+
+        assert live_reqs == []
+        assert any(q.name == "Emergent Vigour" for q in detail_reqs)
+
+        # Hover over market_detail_icon -> popup appears with loading state and NO Pragmatism bleed-through
+        win.eventFilter(
+            win.market_detail_icon,
+            QEnterEvent(QPointF(10, 10), QPointF(10, 10), QPointF(100, 100)),
+        )
+        app.processEvents()
+        popup = win._upg_preview_popup
+        assert popup.isVisible()
+        assert popup.title_lbl.text() == "Emergent Vigour"
+        assert "Detaylar yükleniyor" in popup.seller_lbl.text()
+        assert "5,193 Ex" in popup.price_lbl.text()
+        assert "Chaos Resistance" not in popup.implicits_lbl.text()
+        assert "Chaos Resistance" not in popup.base_lbl.text()
+
+        # Simulate async PoE2DB arrival -> open popup updates in place with full Rune/Bonded/descr info
+        rune_html = """
+        <div class="newItemPopup CurrencyPopup item-popup--poe2">
+            <div class="itemHeader singleLine">
+                <div class="itemName typeLine"><span class="lc">Filizlenen Kuvveti</span></div>
+            </div>
+            <div class="content">
+                <div class="Stats">
+                    <div class="property">Rün</div>
+                    <div class="property">Limit:: <span class="colourDefault">1 Kadim Takviye</span></div>
+                    <div class="requirements">Gerektirdiği: <span class="colourDefault">Seviye 60</span></div>
+                    <div class="implicitMod">Başlık: +1 to maximum Life per 8 Armour on Equipped Helmet</div>
+                    <div class="implicitMod">Gövde Zırhı: Gain Maximum Energy Shield equal to 50% of total Strength Requirements of Equipped Armour Items</div>
+                    <div class="implicitMod">Ayakkabı: Hits against you have no Critical Damage Bonus while on Consecrated Ground</div>
+                    <div class="bondedMod">Bağlı:</div>
+                    <div class="bondedMod">Başlık: Ruha +20</div>
+                    <div class="bondedMod">Gövde Zırhı: Kuvvete +20</div>
+                </div>
+                <div class="default fst-italic">
+                    Bir silah veya zırhtaki boş bir takviye yuvasına yerleştirip etkisini o eşyaya uygula.
+                </div>
+            </div>
+        </div>
+        """
+        parsed_rune = parse_poe2db_item_html(rune_html)
+        assert parsed_rune is not None
+        ckey = ItemDetailsClient.cache_key(rune_quote, "tr")
+        win.set_market_item_detail_preview(ckey, parsed_rune)
+        app.processEvents()
+
+        assert popup.isVisible()
+        assert popup.title_lbl.text() == "Emergent Vigour"
+        assert popup.base_lbl.text() == "Filizlenen Kuvveti"
+        assert "poe2db.tw" in popup.seller_lbl.text()
+        assert "Bağlı:" in popup.implicits_lbl.text()
+        assert "Ruha +20" in popup.implicits_lbl.text()
+        assert popup.descr_lbl.isVisible()
+        assert "boş bir takviye yuvasına" in popup.descr_lbl.text()
+        assert not popup.mods_widget.isVisible()
+
+        out_popup = Path(
+            "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/"
+            "ca523889-718d-48fe-929e-f06a9b1f1e25/market_detail_hover_preview.png"
+        )
+        if out_popup.parent.exists():
+            popup.grab().save(str(out_popup))
+
+        # Leave hides popup and resets icon border
+        win.eventFilter(win.market_detail_hover_box, QEvent(QEvent.Type.Leave))
+        app.processEvents()
+        assert not popup.isVisible()
+        assert "#2F3647" in win.market_detail_icon.styleSheet()
+
+        win.close()
+        win.deleteLater()
+        app.processEvents()
+    finally:
+        set_language(prev_lang)
+
+
+

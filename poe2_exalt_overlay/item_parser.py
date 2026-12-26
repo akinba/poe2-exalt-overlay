@@ -1764,6 +1764,7 @@ def parse_trade_api_item(
     mod_fields: tuple[tuple[str, str, ModOrigin], ...] = (
         ("enchantMods", "enchant", ModOrigin.ENCHANT),
         ("runeMods", "rune", ModOrigin.RUNE),
+        ("utilityMods", "utility", ModOrigin.IMPLICIT),
         ("implicitMods", "implicit", ModOrigin.IMPLICIT),
         ("fracturedMods", "fractured", ModOrigin.FRACTURED),
         ("explicitMods", "explicit", ModOrigin.EXPLICIT),
@@ -1900,6 +1901,28 @@ def parse_trade_api_item(
         )
         raw_mod_lines.append(g_txt)
         existing_clean.add(g_txt.lower())
+
+    sec_descr_raw = str(item_obj.get("secDescrText") or "")
+    if sec_descr_raw:
+        item.sec_descr_text = "\n".join(
+            ln for ln in (clean_trade_markup(part) for part in sec_descr_raw.splitlines()) if ln
+        )
+    descr_raw = str(item_obj.get("descrText") or "")
+    if descr_raw:
+        item.descr_text = "\n".join(
+            ln for ln in (clean_trade_markup(part) for part in descr_raw.splitlines()) if ln
+        )
+    flavour_raw = item_obj.get("flavourText")
+    if isinstance(flavour_raw, list):
+        flav_lines: list[str] = []
+        for entry in flavour_raw:
+            if not isinstance(entry, str):
+                continue
+            for part in entry.splitlines():
+                cleaned = clean_trade_markup(part)
+                if cleaned:
+                    flav_lines.append(cleaned)
+        item.flavour_text = flav_lines
 
     item.pseudo_totals = _compute_pseudo_totals(item.mods)
 

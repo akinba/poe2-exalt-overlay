@@ -99,6 +99,9 @@ class ParsedItem:
     socket_icons: list[str] = field(default_factory=list)
     display_properties: list[tuple[str, list[tuple[str, int]]]] = field(default_factory=list)
     note: str = ""
+    sec_descr_text: str = ""
+    descr_text: str = ""
+    flavour_text: list[str] = field(default_factory=list)
     grid_w: int = 1
     grid_h: int = 1
 

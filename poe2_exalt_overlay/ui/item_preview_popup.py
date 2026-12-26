@@ -22,9 +22,9 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..config import get_cache_dir
-from ..i18n import t
-from ..models import ModOrigin, ParsedItem, TradeListing
-from .theme import RARITY_COLORS, format_exalted
+from ..i18n import category_label, t
+from ..models import EconomyQuote, ModOrigin, ParsedItem, TradeListing
+from .theme import RARITY_COLORS, format_divine, format_exalted
 
 # PoE 2 property value type -> CSS rengi
 PROPERTY_VALUE_COLORS: dict[int, str] = {
@@ -285,6 +285,13 @@ class ItemPreviewPopup(QFrame):
         self.divider_mid.setStyleSheet("background-color: #262E40; max-height: 1px;")
         right_col.addWidget(self.divider_mid)
 
+        # Secondary description (gem/support mechanics)
+        self.sec_descr_lbl = QLabel("")
+        self.sec_descr_lbl.setWordWrap(True)
+        self.sec_descr_lbl.setStyleSheet("color: #9ED0D6; font-size: 11px; padding: 2px 6px;")
+        self.sec_descr_lbl.setVisible(False)
+        right_col.addWidget(self.sec_descr_lbl)
+
         # Explicit / Fractured / Desecrated / Crafted mod tablosu (+ P#/S#)
         self.mods_widget = QWidget()
         self.mods_grid = QGridLayout(self.mods_widget)
@@ -302,6 +309,26 @@ class ItemPreviewPopup(QFrame):
         )
         self.corrupted_lbl.setVisible(False)
         right_col.addWidget(self.corrupted_lbl)
+
+        self.divider_bottom = QFrame()
+        self.divider_bottom.setFrameShape(QFrame.Shape.HLine)
+        self.divider_bottom.setStyleSheet("background-color: #262E40; max-height: 1px;")
+        self.divider_bottom.setVisible(False)
+        right_col.addWidget(self.divider_bottom)
+
+        self.descr_lbl = QLabel("")
+        self.descr_lbl.setWordWrap(True)
+        self.descr_lbl.setTextFormat(Qt.TextFormat.RichText)
+        self.descr_lbl.setStyleSheet("color: #9BA5BA; font-size: 10px; font-style: italic; padding: 2px 6px;")
+        self.descr_lbl.setVisible(False)
+        right_col.addWidget(self.descr_lbl)
+
+        self.flavour_lbl = QLabel("")
+        self.flavour_lbl.setWordWrap(True)
+        self.flavour_lbl.setTextFormat(Qt.TextFormat.RichText)
+        self.flavour_lbl.setStyleSheet("color: #AF6025; font-size: 10px; font-style: italic; padding: 2px 6px;")
+        self.flavour_lbl.setVisible(False)
+        right_col.addWidget(self.flavour_lbl)
 
         right_col.addStretch(1)
 
@@ -367,7 +394,12 @@ class ItemPreviewPopup(QFrame):
         self._clear_layout(self.sockets_row)
         self._current_socket_urls = list(socket_icons)
         total_sockets = (parsed.rune_sockets if parsed else 0)
-        rune_count = sum(1 for m in (parsed.mods if parsed else []) if m.origin == ModOrigin.RUNE)
+        is_augment_item = parsed is not None and parsed.rarity == "Currency" and total_sockets == 0
+        rune_count = (
+            0
+            if is_augment_item
+            else sum(1 for m in (parsed.mods if parsed else []) if m.origin == ModOrigin.RUNE)
+        )
         count = max(len(socket_icons), total_sockets, rune_count)
         for idx in range(min(count, 4)):
             lbl = QLabel()
@@ -649,10 +681,16 @@ class ItemPreviewPopup(QFrame):
                         f"{html.escape(t('preview.grants_skill'))}: {html.escape(sk_rest)}</span>"
                     )
                 elif mod.origin == ModOrigin.RUNE:
-                    imp_lines.append(
-                        f"<span style='color:#D7BE7A;'>◆</span> "
-                        f"<span style='color:#A6D8FF;'>{html.escape(mod.clean_text)}</span>"
-                    )
+                    clean_m = mod.clean_text.strip()
+                    if clean_m.endswith(":"):
+                        imp_lines.append(
+                            f"<span style='color:#E7C067;font-weight:700;'>{html.escape(clean_m)}</span>"
+                        )
+                    else:
+                        imp_lines.append(
+                            f"<span style='color:#D7BE7A;'>◆</span> "
+                            f"<span style='color:#A6D8FF;'>{html.escape(mod.clean_text)}</span>"
+                        )
                 elif mod.origin == ModOrigin.ENCHANT:
                     imp_lines.append(f"<span style='color:#B4C8FF;'>{html.escape(mod.clean_text)}</span>")
                 elif mod.origin == ModOrigin.IMPLICIT:
@@ -661,7 +699,30 @@ class ItemPreviewPopup(QFrame):
         self.implicits_lbl.setText(imp_html)
         self.implicits_lbl.setVisible(bool(imp_html))
         self.divider_top.setVisible(bool(props_html or req_html))
-        self.divider_mid.setVisible(bool(imp_html))
+
+        sec_descr_txt = (parsed.sec_descr_text.strip() if parsed and parsed.sec_descr_text else "")
+        self.sec_descr_lbl.setText(sec_descr_txt)
+        self.sec_descr_lbl.setVisible(bool(sec_descr_txt))
+
+        descr_txt = (parsed.descr_text.strip() if parsed and parsed.descr_text else "")
+        if descr_txt:
+            descr_html = "<br>".join(html.escape(ln) for ln in descr_txt.splitlines() if ln.strip())
+            self.descr_lbl.setText(descr_html)
+            self.descr_lbl.setVisible(bool(descr_html))
+        else:
+            descr_html = ""
+            self.descr_lbl.setText("")
+            self.descr_lbl.setVisible(False)
+
+        flavour_lines = [ln.strip() for ln in (parsed.flavour_text if parsed else []) if ln.strip()]
+        if flavour_lines:
+            flavour_html = "<br>".join(html.escape(ln) for ln in flavour_lines)
+            self.flavour_lbl.setText(flavour_html)
+            self.flavour_lbl.setVisible(True)
+        else:
+            flavour_html = ""
+            self.flavour_lbl.setText("")
+            self.flavour_lbl.setVisible(False)
 
         # Explicit / Fractured / Desecrated / Crafted mod tablosu + P#/S#
         self._clear_layout(self.mods_grid)
@@ -727,14 +788,22 @@ class ItemPreviewPopup(QFrame):
             self.mods_grid.addWidget(unrev_lbl, row_idx, 0)
             row_idx += 1
 
-        if row_idx == 0:
+        has_other_details = bool(imp_html or sec_descr_txt or descr_html or flavour_html)
+        if row_idx == 0 and not has_other_details:
             none_lbl = QLabel(t("preview.no_mods"))
             none_lbl.setStyleSheet("color: #6B748A; font-size: 11px; font-style: italic;")
             self.mods_grid.addWidget(none_lbl, 0, 0)
+            self.mods_widget.setVisible(True)
+        else:
+            self.mods_widget.setVisible(row_idx > 0)
+
+        self.divider_mid.setVisible(bool(imp_html) and (self.mods_widget.isVisible() or bool(sec_descr_txt)))
 
         is_corrupted = listing.corrupted or (parsed.corrupted if parsed else False)
         self.corrupted_lbl.setText(t("preview.corrupted"))
         self.corrupted_lbl.setVisible(is_corrupted)
+
+        self.divider_bottom.setVisible(bool(descr_html or flavour_html))
 
         # Footer fiyat & satıcı
         orig_amt = (
@@ -757,6 +826,7 @@ class ItemPreviewPopup(QFrame):
 
         sale_tag = t("overlay.sale.instant") if listing.sale_type == "securable" else t("overlay.sale.whisper")
         self.seller_lbl.setText(f"{t('preview.seller', seller=listing.seller)} · {sale_tag}")
+        self.seller_lbl.setStyleSheet("color: #AEB7CC; font-size: 11px;")
         self.adjustSize()
 
     def _position_near(self, anchor_global_rect: QRect, *, prefer_left: bool = False) -> None:
@@ -839,6 +909,73 @@ class ItemPreviewPopup(QFrame):
         self.seller_lbl.setText(
             html.escape(t("preview.equipped_slot", slot=slot_title))
         )
+        self._position_near(anchor_global_rect, prefer_left=prefer_left)
+
+    def show_for_market_quote(
+        self,
+        quote: EconomyQuote,
+        item: ParsedItem,
+        anchor_global_rect: QRect,
+        *,
+        source_label: str = "",
+        loading: bool = False,
+        prefer_left: bool = False,
+    ) -> None:
+        """Piyasa Gezgini detay ikonu/başlığı üzerinde PoE 2 eşya önizlemesi ve piyasa özeti gösterir."""
+        pseudo_listing = TradeListing(
+            listing_id="market_quote",
+            seller="",
+            indexed="",
+            age_text="",
+            original_amount=0.0,
+            original_currency="exalted",
+            exalted_value=0.0,
+            divine_value=0.0,
+            item_name=item.name or quote.name,
+            item_level=item.item_level or None,
+            corrupted=bool(item.corrupted or quote.corrupted),
+            parsed_item=item,
+            icon_url=item.icon_url or quote.icon_url or "",
+        )
+        self.set_listing(pseudo_listing)
+
+        # Header meta: kategori + 7g değişim, hacim / ilan sayısı
+        meta_parts = [category_label(quote.category)]
+        if quote.change_7d is not None:
+            sign = "+" if quote.change_7d > 0 else ""
+            meta_parts.append(f"{sign}{quote.change_7d:.1f}%")
+        self.listed_lbl.setText(" · ".join(p for p in meta_parts if p))
+
+        if not self.summary_stat_lbl.text():
+            if quote.listing_count is not None:
+                self.summary_stat_lbl.setText(t("dash.mkt.listings", n=quote.listing_count))
+            elif quote.volume_exalted is not None:
+                self.summary_stat_lbl.setText(t("dash.mkt.volume", vol=f"{quote.volume_exalted:,.0f}"))
+
+        # Footer: piyasa fiyatı + kaynak / yükleniyor durumu
+        price_parts: list[str] = []
+        if quote.exalted_value and quote.exalted_value > 0:
+            price_parts.append(
+                f"<span style='color:#F3CA63;'>{html.escape(format_exalted(quote.exalted_value))}</span>"
+            )
+        if quote.divine_value and quote.divine_value > 0:
+            price_parts.append(
+                f"<span style='color:#CFD6E6;'>· {html.escape(format_divine(quote.divine_value))}</span>"
+            )
+        if quote.chaos_value and quote.chaos_value > 0:
+            price_parts.append(
+                f"<span style='color:#9DA7BE;'>· {quote.chaos_value:.1f} C</span>"
+            )
+        self.price_lbl.setText(" ".join(price_parts) if price_parts else "—")
+
+        if loading:
+            self.seller_lbl.setText(t("preview.loading_details"))
+            self.seller_lbl.setStyleSheet("color: #D7BE7A; font-size: 11px; font-style: italic;")
+        else:
+            src_txt = source_label or quote.source or "poe.ninja"
+            self.seller_lbl.setText(t("preview.market_source", src=src_txt))
+            self.seller_lbl.setStyleSheet("color: #AEB7CC; font-size: 11px;")
+
         self._position_near(anchor_global_rect, prefer_left=prefer_left)
 
     def hide_preview(self) -> None:

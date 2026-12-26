@@ -21,6 +21,43 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.51.0",
+        date="2026-12-26",
+        title={
+            "tr": "Piyasa Gezgini Eşya Detay Önizlemesi & Canlı Liste İzolasyonu",
+            "en": "Market Explorer Item Detail Hover Preview & Stale Listing Guard",
+            "zh": "市场浏览器物品详情悬停预览与旧列表隔离",
+        },
+        features={
+            "tr": [
+                "Piyasa Gezgini sol alt kartındaki eşya ikonu ve başlığı üzerine gelindiğinde, canlı Trade2 araması yapmadan bile PoE 2 tarzı tam önizleme kartı açılır (Runelar, Omen'ler, Soul Core'lar, Currency, Unique eşyalar, Lineage destek taşları dahil tüm kategoriler).",
+                "Önizleme kartları artık `poe2db.tw` üzerinden (dil desteğiyle: TR/EN/CN, 7 günlük disk önbelleği ve **sıfır** GGG Trade2 hız limiti tüketimiyle) eşya özelliklerini, gereksinimleri, bağlı (Bonded) rün bonuslarını, ikincil/kullanım açıklamalarını (`descrText` / `secDescrText`) ve hikâye metnini (`flavourText`) gösterir; açık kart veri geldiğinde canlı olarak güncellenir.",
+                "`parse_trade_api_item` ve `ItemPreviewPopup` artık `secDescrText`, `descrText`, `utilityMods` ve `flavourText` alanlarını destekler.",
+            ],
+            "en": [
+                "Hovering the item icon or title in the bottom-left Market Explorer detail card now displays the full PoE 2-style `ItemPreviewPopup` even before triggering a live Trade2 search — covering Runes, Omens, Soul Cores, Currency, Uniques, Lineage Support Gems, and more.",
+                "Tooltips progressively enrich from `poe2db.tw` (localized TR/EN/CN with 7-day disk caching and **zero** GGG Trade2 rate-limit usage) including properties, requirements, Bonded rune bonuses, usage/secondary descriptions (`descrText` / `secDescrText`), and `flavourText`, live-updating the open popup on arrival.",
+                "`parse_trade_api_item` and `ItemPreviewPopup` now parse and render `secDescrText`, `descrText`, `utilityMods`, and `flavourText`.",
+            ],
+            "zh": [
+                "在市场浏览器左下角详情卡片中，将鼠标悬停在物品图标或标题上即可显示完整的 PoE 2 风格物品预览卡（包括符文、预兆、灵魂核心、通货、暗金、血脉辅助宝石等所有分类），无需提前执行实时 Trade2 搜索。",
+                "预览内容通过 `poe2db.tw`（支持 TR/EN/CN 本地化与 7 天磁盘缓存，**零** GGG Trade2 限流消耗）异步加载属性、需求、绑定符文（Bonded）加成、使用说明（`descrText` / `secDescrText`）与风味文本（`flavourText`），并在弹窗打开期间实时刷新。",
+                "`parse_trade_api_item` 与 `ItemPreviewPopup` 现已支持解析和显示 `secDescrText`、`descrText`、`utilityMods` 与 `flavourText`。",
+            ],
+        },
+        fixes={
+            "tr": [
+                "Piyasa Gezgini'nde farklı bir eşyaya geçildiğinde önceki canlı arama sonuçlarının (ör. `Pragmatism` ilanları) yeni seçilen eşyanın (`Emergent Vigour`) önizlemesine karışması engellendi; ayrıca eski sırasız canlı arama yanıtlarının yeni sonuçları ezmesini önleyen istek sırası koruması eklendi.",
+            ],
+            "en": [
+                "Prevented stale live Trade2 listings from a previously searched item (e.g. `Pragmatism`) from leaking into a newly selected item's hover preview (e.g. `Emergent Vigour`), and added a request sequence guard so out-of-order live search responses cannot overwrite newer results.",
+            ],
+            "zh": [
+                "修复了在市场浏览器中切换选中物品时，上一个实时搜索结果（如 `Pragmatism`）混入新物品（如 `Emergent Vigour`）悬停预览的问题，并增加了请求序号保护防止乱序响应覆盖最新结果。",
+            ],
+        },
+    ),
+    ChangelogEntry(
         version="1.50.3",
         date="2026-12-25",
         title={

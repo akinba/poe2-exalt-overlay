@@ -65,6 +65,7 @@ from ..i18n import (
     category_label,
     craft_budget_label,
     craft_risk_label,
+    get_language,
     sample_label,
     set_language,
     shop_verdict_label,
@@ -72,6 +73,7 @@ from ..i18n import (
     t,
     upgrade_verdict_label,
 )
+from ..item_details import ItemDetailsClient, build_market_quote_preview
 from ..models import (
     CraftPlanResult,
     CraftRecommendation,
@@ -325,6 +327,7 @@ class DashboardWindow(QMainWindow):
     market_live_search_requested = Signal(str, object, bool)  # raw_query, selected_quote_or_None, instant_only
     market_live_watch_requested = Signal(str, object, bool)  # raw_query, selected_quote_or_None, instant_only
     market_hideout_requested = Signal(object)  # TradeListing
+    market_item_detail_requested = Signal(object)  # EconomyQuote
     open_live_market_requested = Signal()
     settings_saved = Signal(dict)
     layout_changed = Signal(dict)
@@ -400,6 +403,12 @@ class DashboardWindow(QMainWindow):
         self._market_live_url: str = ""
         self._market_live_row_buttons: list[tuple[TradeListing, QPushButton]] = []
         self._market_preview_row: int = -1
+        self._market_live_subject_key: str = ""
+        self._market_detail_hover_active: bool = False
+        self._market_detail_cache: dict[str, ParsedItem] = {}
+        self._market_detail_pending: set[str] = set()
+        self._market_detail_failed: set[str] = set()
+        self._item_details_client: ItemDetailsClient | None = None
         self._market_last_result: TradeSearchResult | None = None
         self._market_last_query: str = ""
         self._market_roll_key: str = ""
@@ -706,23 +715,39 @@ class DashboardWindow(QMainWindow):
 
         cc_hdr = QHBoxLayout()
         cc_hdr.setSpacing(8)
+        self.market_detail_hover_box = QFrame()
+        self.market_detail_hover_box.setStyleSheet("background:transparent;border:none;")
+        self.market_detail_hover_box.setMouseTracking(True)
+        self.market_detail_hover_box.setToolTip(t("dash.mkt.icon_hover_tip"))
+        hover_lay = QHBoxLayout(self.market_detail_hover_box)
+        hover_lay.setContentsMargins(0, 0, 0, 0)
+        hover_lay.setSpacing(8)
+
         self.market_detail_icon = QLabel("")
         self.market_detail_icon.setFixedSize(36, 36)
         self.market_detail_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.market_detail_icon.setStyleSheet("background:#0E1118;border:1px solid #2F3647;border-radius:5px;")
+        self.market_detail_icon.setMouseTracking(True)
         self.market_detail_icon.hide()
-        cc_hdr.addWidget(self.market_detail_icon)
+        hover_lay.addWidget(self.market_detail_icon)
 
         cc_title_col = QVBoxLayout()
         cc_title_col.setSpacing(1)
         self.market_detail_title = QLabel(t("dash.mkt.chart_title"))
         self.market_detail_title.setStyleSheet("color:#F0CF7F;font-size:12px;font-weight:700;background:transparent;")
         self.market_detail_title.setWordWrap(False)
+        self.market_detail_title.setMouseTracking(True)
         cc_title_col.addWidget(self.market_detail_title)
         self.market_detail_meta = QLabel("")
         self.market_detail_meta.setStyleSheet("color:#9DA7BE;font-size:10px;background:transparent;")
+        self.market_detail_meta.setMouseTracking(True)
         cc_title_col.addWidget(self.market_detail_meta)
-        cc_hdr.addLayout(cc_title_col, 1)
+        hover_lay.addLayout(cc_title_col, 1)
+        self.market_detail_hover_box.installEventFilter(self)
+        self.market_detail_icon.installEventFilter(self)
+        self.market_detail_title.installEventFilter(self)
+        self.market_detail_meta.installEventFilter(self)
+        cc_hdr.addWidget(self.market_detail_hover_box, 1)
 
         self.market_detail_chg_pill = QLabel("")
         self.market_detail_chg_pill.setStyleSheet("color:#9DA7BE;font-size:11px;font-weight:700;background:transparent;")
@@ -2553,6 +2578,10 @@ class DashboardWindow(QMainWindow):
                 t("dash.mkt.live_col.summary"),
                 t("dash.mkt.live_col.actions"),
             ])
+            if hasattr(self, "market_detail_hover_box"):
+                self.market_detail_hover_box.setToolTip(t("dash.mkt.icon_hover_tip"))
+            self._market_detail_cache.clear()
+            self._market_detail_failed.clear()
             if self._market_selected_quote is not None:
                 self._show_market_quote_detail(self._market_selected_quote)
             else:
@@ -3418,6 +3447,7 @@ class DashboardWindow(QMainWindow):
 
     def _on_main_tab_changed(self, _idx: int) -> None:
         self._hide_upgrade_preview()
+        self._hide_market_detail_preview()
         is_shop = self.isVisible() and self.tabs.currentWidget() is self._shop_tab
         self.shop_highlight_context_changed.emit(is_shop)
 
@@ -4775,6 +4805,18 @@ class DashboardWindow(QMainWindow):
                 vp = self.market_live_table.viewport()
                 if not vp.rect().contains(vp.mapFromGlobal(QCursor.pos())):
                     self._hide_market_live_preview()
+        elif hasattr(self, "market_detail_hover_box") and watched in (
+            self.market_detail_hover_box,
+            self.market_detail_icon,
+            self.market_detail_title,
+            self.market_detail_meta,
+        ):
+            if etype in (QEvent.Type.Enter, QEvent.Type.HoverEnter, QEvent.Type.MouseMove):
+                self._show_market_detail_preview()
+            elif etype in (QEvent.Type.Leave, QEvent.Type.HoverLeave):
+                hb = self.market_detail_hover_box
+                if not hb.rect().contains(hb.mapFromGlobal(QCursor.pos())):
+                    self._hide_market_detail_preview()
         return super().eventFilter(watched, event)
 
     def _on_gear_table_clicked(self, row: int, _col: int) -> None:
@@ -5423,6 +5465,100 @@ class DashboardWindow(QMainWindow):
             )
             self.market_detail_icon.show()
 
+    def set_item_details_client(self, client: ItemDetailsClient | None) -> None:
+        self._item_details_client = client
+
+    def _market_detail_cache_key(self, quote_obj: EconomyQuote) -> str:
+        return ItemDetailsClient.cache_key(quote_obj, get_language())
+
+    def _lookup_cached_market_detail(self, quote_obj: EconomyQuote) -> tuple[str, ParsedItem | None]:
+        key = self._market_detail_cache_key(quote_obj)
+        cached = self._market_detail_cache.get(key)
+        if cached is not None:
+            return key, cached
+        if self._item_details_client is not None:
+            disk_item = self._item_details_client.get_cached(quote_obj, get_language())
+            if disk_item is not None:
+                self._market_detail_cache[key] = disk_item
+                self._market_detail_failed.discard(key)
+                self._market_detail_pending.discard(key)
+                return key, disk_item
+        return key, None
+
+    def _request_market_item_detail(self, quote_obj: EconomyQuote) -> None:
+        if quote_obj is None or not (quote_obj.name or quote_obj.base_type):
+            return
+        key, cached = self._lookup_cached_market_detail(quote_obj)
+        if cached is not None or key in self._market_detail_pending or key in self._market_detail_failed:
+            return
+        self._market_detail_pending.add(key)
+        self.market_item_detail_requested.emit(quote_obj)
+
+    def _show_market_detail_preview(self, *, force_refresh: bool = False) -> None:
+        quote_obj = self._market_selected_quote
+        if quote_obj is None or not hasattr(self, "market_detail_hover_box"):
+            self._hide_market_detail_preview()
+            return
+        if self._market_detail_hover_active and self._upg_preview_popup.isVisible() and not force_refresh:
+            return
+        key, cached_item = self._lookup_cached_market_detail(quote_obj)
+        if cached_item is None and key not in self._market_detail_failed:
+            self._request_market_item_detail(quote_obj)
+        known_mods = (
+            get_known_unique_mods(quote_obj.name)
+            if (quote_obj.category or "").startswith("Unique")
+            else None
+        )
+        parsed_item, source_label = build_market_quote_preview(
+            quote_obj,
+            cached_item=cached_item,
+            live_listings=self._market_live_listings,
+            live_subject_key=self._market_live_subject_key,
+            known_unique_mods=known_mods,
+            category_display=category_label(quote_obj.category),
+        )
+        loading = cached_item is None and source_label != "Trade2" and key in self._market_detail_pending
+        hb = self.market_detail_hover_box
+        g_tl = hb.mapToGlobal(QPoint(0, 0))
+        anchor_rect = QRect(g_tl.x(), g_tl.y(), max(hb.width(), 40), max(hb.height(), 36))
+        self._market_detail_hover_active = True
+        self._market_preview_row = -1
+        if hasattr(self, "market_detail_icon"):
+            self.market_detail_icon.setStyleSheet(
+                "background:#0E1118;border:1px solid #C8A24B;border-radius:5px;"
+            )
+        self._upg_preview_popup.show_for_market_quote(
+            quote_obj,
+            parsed_item,
+            anchor_rect,
+            source_label=source_label,
+            loading=loading,
+            prefer_left=False,
+        )
+
+    def _hide_market_detail_preview(self) -> None:
+        was_active = self._market_detail_hover_active
+        self._market_detail_hover_active = False
+        if hasattr(self, "market_detail_icon"):
+            self.market_detail_icon.setStyleSheet(
+                "background:#0E1118;border:1px solid #2F3647;border-radius:5px;"
+            )
+        if was_active and hasattr(self, "_upg_preview_popup"):
+            self._upg_preview_popup.hide_preview()
+
+    def set_market_item_detail_preview(self, cache_key: str, parsed_item: ParsedItem | None) -> None:
+        self._market_detail_pending.discard(cache_key)
+        if parsed_item is not None:
+            if len(self._market_detail_cache) > 250:
+                self._market_detail_cache.clear()
+            self._market_detail_cache[cache_key] = parsed_item
+            self._market_detail_failed.discard(cache_key)
+        else:
+            self._market_detail_failed.add(cache_key)
+        if self._market_detail_hover_active and self._market_selected_quote is not None:
+            if self._market_detail_cache_key(self._market_selected_quote) == cache_key:
+                self._show_market_detail_preview(force_refresh=True)
+
     def _show_market_quote_detail(
         self,
         quote_obj: EconomyQuote | None,
@@ -5437,6 +5573,9 @@ class DashboardWindow(QMainWindow):
         ex_per_div = self._last_rates.exalted_per_divine if self._last_rates else 0.0
 
         if quote_obj is None:
+            self._hide_market_detail_preview()
+            if hasattr(self, "market_detail_hover_box"):
+                self.market_detail_hover_box.setCursor(Qt.CursorShape.ArrowCursor)
             title = query_fallback.strip() or t("dash.mkt.chart_title")
             self.market_detail_title.setText(title)
             self.market_detail_meta.setText("")
@@ -5465,6 +5604,9 @@ class DashboardWindow(QMainWindow):
                 live_summary=live_summary,
             )
             return
+
+        if hasattr(self, "market_detail_hover_box"):
+            self.market_detail_hover_box.setCursor(Qt.CursorShape.PointingHandCursor)
 
         title = self._quote_display_name(quote_obj)
         self.market_detail_title.setText(title)
@@ -5539,6 +5681,9 @@ class DashboardWindow(QMainWindow):
             self.market_live_query_badge.setText(badge_txt)
             self.market_live_query_badge.setVisible(bool(badge_txt))
         self._sync_market_roll_context(quote_obj)
+        self._request_market_item_detail(quote_obj)
+        if self._market_detail_hover_active:
+            self._show_market_detail_preview(force_refresh=True)
 
     def _sync_market_roll_context(self, quote_obj: EconomyQuote | None) -> None:
         if not hasattr(self, "market_roll_bar"):
@@ -5801,13 +5946,29 @@ class DashboardWindow(QMainWindow):
         self._clear_market_live_widgets()
         if res.error:
             self._market_live_listings = []
+            self._market_live_subject_key = ""
             self.market_live_table.setRowCount(0)
             self.market_live_status_lbl.setText(t("dash.mkt.live_error", err=res.error))
             self.market_live_status_lbl.setStyleSheet("color:#F46060;font-size:10px;background:transparent;")
+            if self._market_detail_hover_active:
+                self._show_market_detail_preview(force_refresh=True)
             return
 
         listings = list(res.listings or [])
         self._market_live_listings = listings
+        if listings:
+            if matched_quote is not None:
+                self._market_live_subject_key = matched_quote.name or matched_quote.base_type
+            elif query_text:
+                self._market_live_subject_key = query_text
+            elif listings[0].parsed_item is not None:
+                self._market_live_subject_key = listings[0].parsed_item.name or listings[0].parsed_item.base_type
+            else:
+                self._market_live_subject_key = listings[0].item_name or ""
+        else:
+            self._market_live_subject_key = ""
+        if self._market_detail_hover_active:
+            self._show_market_detail_preview(force_refresh=True)
         self.market_live_table.setRowCount(len(listings))
 
         if not listings:
@@ -6317,6 +6478,7 @@ class DashboardWindow(QMainWindow):
 
     def hideEvent(self, event) -> None:
         self._hide_upgrade_preview()
+        self._hide_market_detail_preview()
         if hasattr(self, "news_ticker"):
             self.news_ticker.stop()
         self.shop_highlight_context_changed.emit(False)
@@ -6324,6 +6486,7 @@ class DashboardWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._hide_upgrade_preview()
+        self._hide_market_detail_preview()
         if hasattr(self, "news_ticker"):
             self.news_ticker.stop()
         self.stop_live_alert_flash()
