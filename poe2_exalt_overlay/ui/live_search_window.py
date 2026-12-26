@@ -579,14 +579,17 @@ def format_payload_conditions(
                 continue
             sid = str(flt["id"])
             val = flt.get("value") if isinstance(flt.get("value"), dict) else {}
-            if "option" in val and sid.endswith(".stat_2954116742"):
-                from ..notable_passives import get_notable_by_id
+            if sid.endswith(".stat_2954116742"):
+                if "option" in val:
+                    from ..notable_passives import get_notable_by_id
 
-                try:
-                    nb = get_notable_by_id(int(val["option"]))
-                except (ValueError, TypeError):
-                    nb = None
-                stat_entries.append(f"Allocates: {nb.name if nb else val['option']}")
+                    try:
+                        nb = get_notable_by_id(int(val["option"]))
+                    except (ValueError, TypeError):
+                        nb = None
+                    stat_entries.append(f"Allocates: {nb.name if nb else val['option']}")
+                else:
+                    stat_entries.append(t("dash.upg.anoint_any_chip"))
                 continue
             s_lbl = _shorten_stat_label(sid, stat_labels)
             v_min, v_max = val.get("min"), val.get("max")
@@ -747,6 +750,9 @@ def build_live_search_payload(
             continue
         if st.option_id is not None:
             stat_filters.append({"id": sid, "value": {"option": int(st.option_id)}})
+            continue
+        if sid.endswith(".stat_2954116742"):
+            stat_filters.append({"id": sid})
             continue
         val_obj: dict[str, float] = {}
         lo, hi = st.min_val, st.max_val

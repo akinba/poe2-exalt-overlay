@@ -892,14 +892,20 @@ def format_human_query_summary(
                         continue
                     sid = str(f.get("id") or "")
                     val = f.get("value") if isinstance(f.get("value"), dict) else {}
-                    if "option" in val and sid.endswith(".stat_2954116742"):
-                        from .notable_passives import get_notable_by_id
+                    if sid.endswith(".stat_2954116742"):
+                        if "option" in val:
+                            from .notable_passives import get_notable_by_id
 
-                        try:
-                            nb = get_notable_by_id(int(val["option"]))
-                        except (ValueError, TypeError):
-                            nb = None
-                        parts.append(f"Allocates {nb.name if nb else val['option']}")
+                            try:
+                                nb = get_notable_by_id(int(val["option"]))
+                            except (ValueError, TypeError):
+                                nb = None
+                            parts.append(f"Allocates {nb.name if nb else val['option']}")
+                        else:
+                            from .i18n import t as _i18n_t
+
+                            any_lbl = _i18n_t("dash.upg.anoint_any_chip")
+                            parts.append(any_lbl if any_lbl != "dash.upg.anoint_any_chip" else "Allocates (Any)")
 
     mf = (((q_obj.get("filters") or {}).get("misc_filters") or {}).get("filters")) or {}
     corr_obj = mf.get("corrupted")

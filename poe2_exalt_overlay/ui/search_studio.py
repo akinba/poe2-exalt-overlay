@@ -483,19 +483,24 @@ class SharedStatFilterRow(QWidget):
             self._update_option_suggestions("", preserve_selection=True)
 
     def _update_option_suggestions(self, typed: str, *, preserve_selection: bool = False) -> None:
-        if not preserve_selection and not typed.strip():
+        raw_q = typed.strip()
+        if not preserve_selection and not raw_q:
             self._option_id = None
             self._option_text = ""
         lang = get_language()
         hits = search_notables(typed, limit=40)
         self._notable_by_display.clear()
         items: list[str] = []
+        any_lbl = t("dash.upg.anoint_any_opt")
+        low_q = raw_q.lower()
+        if not low_q or any(k in low_q for k in ("any", "herhangi", "tümü", "tumu", "任意")):
+            items.append(any_lbl)
         for nb in hits:
             disp = format_notable_display(nb, lang)
             self._notable_by_display[disp] = nb
             items.append(disp)
         self._opt_model.setStringList(items)
-        if typed.strip() and items and self.option_edit.isVisible():
+        if raw_q and items and self.option_edit.isVisible():
             self._opt_completer.complete()
 
     def _apply_notable(self, nb: NotablePassive) -> None:
@@ -510,6 +515,15 @@ class SharedStatFilterRow(QWidget):
         self.changed.emit()
 
     def _on_option_picked(self, text: str) -> None:
+        if text == t("dash.upg.anoint_any_opt"):
+            self._option_id = None
+            self._option_text = ""
+            self.option_edit.blockSignals(True)
+            self.option_edit.clear()
+            self.option_edit.blockSignals(False)
+            self.option_edit.setToolTip(t("dash.upg.anoint_any_tip"))
+            self.changed.emit()
+            return
         nb = self._notable_by_display.get(text)
         if nb is None:
             nb = resolve_notable_from_text(text)
@@ -637,7 +651,10 @@ class SharedStatFilterRow(QWidget):
             opt_id = self._option_id
             opt_txt = self._option_text
             raw_opt = self.option_edit.text().strip()
-            if opt_id is None and raw_opt:
+            if raw_opt == t("dash.upg.anoint_any_opt"):
+                opt_id = None
+                opt_txt = ""
+            elif opt_id is None and raw_opt:
                 nb = self._notable_by_display.get(raw_opt) or resolve_notable_from_text(raw_opt)
                 if nb is not None:
                     opt_id = int(nb.option_id)

@@ -266,6 +266,7 @@ class _UpgradeFilterRowWidget(QWidget):
         self.max_edit: _OptionalFloatEdit | None = None
         has_numeric = (
             row.option_id is None
+            and not (row.stat_id and row.stat_id.endswith(".stat_2954116742"))
             and row.filter_kind not in ("corrupted", "intrinsic_skill")
             and (row.value is not None or row.min_val is not None or row.max_val is not None or bool(row.stat_id) or bool(row.filter_kind))
         )
@@ -1638,6 +1639,18 @@ class DashboardWindow(QMainWindow):
         self.upg_anoint_combo.setCompleter(self._upg_anoint_completer)
         an_lay.addWidget(self.upg_anoint_combo, 1)
 
+        self.upg_anoint_any_btn = QPushButton(t("dash.upg.anoint_any_btn"))
+        self.upg_anoint_any_btn.setToolTip(t("dash.upg.anoint_any_tip"))
+        self.upg_anoint_any_btn.setFixedHeight(26)
+        self.upg_anoint_any_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.upg_anoint_any_btn.setStyleSheet(
+            "QPushButton { background:#21172E; border:1px solid #8E56B8; border-radius:4px; "
+            "color:#D8A8FF; font-size:11px; font-weight:700; padding:0px 8px; }"
+            "QPushButton:hover { background:#322145; border-color:#E8C6FF; color:#FFFFFF; }"
+        )
+        self.upg_anoint_any_btn.clicked.connect(self._add_anoint_any)
+        an_lay.addWidget(self.upg_anoint_any_btn)
+
         self.upg_anoint_paste_btn = QPushButton(t("dash.upg.anoint_paste_btn"))
         self.upg_anoint_paste_btn.setToolTip(t("dash.upg.anoint_paste_tip"))
         self.upg_anoint_paste_btn.setFixedHeight(26)
@@ -2838,6 +2851,8 @@ class DashboardWindow(QMainWindow):
             an_edit = self.upg_anoint_combo.lineEdit()
             if an_edit is not None:
                 an_edit.setPlaceholderText(t("dash.upg.anoint_ph"))
+            self.upg_anoint_any_btn.setText(t("dash.upg.anoint_any_btn"))
+            self.upg_anoint_any_btn.setToolTip(t("dash.upg.anoint_any_tip"))
             self.upg_anoint_paste_btn.setText(t("dash.upg.anoint_paste_btn"))
             self.upg_anoint_paste_btn.setToolTip(t("dash.upg.anoint_paste_tip"))
             self.upg_anoint_add_btn.setText(t("dash.upg.anoint_add_btn"))
@@ -4028,7 +4043,7 @@ class DashboardWindow(QMainWindow):
         cur_txt = self.upg_anoint_combo.currentText()
         hits = search_notables("", limit=60)
         self._upg_anoint_by_display.clear()
-        items: list[str] = []
+        items: list[str] = [t("dash.upg.anoint_any_opt")]
         for nb in hits:
             disp = format_notable_display(nb, lang)
             self._upg_anoint_by_display[disp] = nb
@@ -4046,6 +4061,9 @@ class DashboardWindow(QMainWindow):
         hits = search_notables(text, limit=45)
         self._upg_anoint_by_display.clear()
         items: list[str] = []
+        low_q = text.strip().lower()
+        if not low_q or any(k in low_q for k in ("any", "herhangi", "tümü", "tumu", "任意")):
+            items.append(t("dash.upg.anoint_any_opt"))
         for nb in hits:
             disp = format_notable_display(nb, lang)
             self._upg_anoint_by_display[disp] = nb
@@ -4054,10 +4072,37 @@ class DashboardWindow(QMainWindow):
         if text.strip() and items and self.upg_anoint_combo.isVisible():
             self._upg_anoint_completer.complete()
 
+    def _add_anoint_any(self, *, stat_id: str = ANOINTS_ENCHANT_STAT_ID) -> None:
+        any_row_lbl = t("dash.upg.anoint_any_row")
+        for fw in self._custom_filter_widgets:
+            if fw.row.stat_id == stat_id and fw.row.option_id is None:
+                fw.checkbox.setChecked(True)
+                self.set_upgrade_status(t("dash.upg.anoint_added", name=any_row_lbl), kind="info")
+                return
+        is_ench = stat_id == ANOINTS_ENCHANT_STAT_ID
+        row = TradeFilterRow(
+            label=any_row_lbl if is_ench else "Allocates # (Jewel)",
+            stat_id=stat_id,
+            enabled=True,
+            origin_tag="ENC" if is_ench else "EXP",
+            tier_tag="ENC" if is_ench else "MOD",
+            is_key_mod=True,
+            option_id=None,
+            option_text="",
+        )
+        fw = self.add_custom_filter_row(row)
+        fw.text_lbl.setToolTip(t("dash.upg.anoint_any_tip"))
+        if hasattr(self, "upg_anoint_combo"):
+            self.upg_anoint_combo.setEditText("")
+        self.set_upgrade_status(t("dash.upg.anoint_added", name=row.label), kind="info")
+
     def _add_anoint_notable(self, notable: NotablePassive) -> None:
         lang = get_language()
         disp = format_notable_display(notable, lang)
         opt_id = int(notable.option_id)
+        for fw in list(self._custom_filter_widgets):
+            if fw.row.stat_id == ANOINTS_ENCHANT_STAT_ID and fw.row.option_id is None:
+                self._remove_custom_filter_widget(fw)
         for fw in self._custom_filter_widgets:
             if fw.row.stat_id == ANOINTS_ENCHANT_STAT_ID and fw.row.option_id == opt_id:
                 fw.checkbox.setChecked(True)
@@ -4099,8 +4144,12 @@ class DashboardWindow(QMainWindow):
 
     def _on_add_anoint_clicked(self) -> None:
         raw = self.upg_anoint_combo.currentText().strip()
-        if not raw:
-            self.set_upgrade_status(t("dash.upg.anoint_not_found"), kind="warning")
+        if (
+            not raw
+            or raw == t("dash.upg.anoint_any_opt")
+            or raw.lower() in ("any", "herhangi", "herhangi biri", "tümü", "tumu", "allocates #", "任意")
+        ):
+            self._add_anoint_any()
             return
         nb = self._upg_anoint_by_display.get(raw) or resolve_notable_from_text(raw)
         if nb is None:
@@ -4159,6 +4208,11 @@ class DashboardWindow(QMainWindow):
                 self.set_upgrade_status(t("dash.upg.custom_mod_not_found", text=raw_txt), kind="warning")
             return
         if rec.get("has_options"):
+            rec_sid = str(rec.get("stat_id") or "")
+            if rec_sid.endswith(".stat_2954116742"):
+                self._add_anoint_any(stat_id=rec_sid)
+                self.upg_mod_picker_combo.setEditText("")
+                return
             if hasattr(self, "upg_anoint_row_widget"):
                 if not self.upg_anoint_row_widget.isVisible():
                     self.upg_anoint_row_widget.setVisible(True)
@@ -5128,6 +5182,18 @@ class DashboardWindow(QMainWindow):
         cand = self._upgrade_candidates[row]
         is_custom = self._upg_last_result_was_custom or cand.primary_gain_pct is None
         segs: list[str] = []
+        lang = get_language()
+        for mod in cand.item.mods:
+            txt = mod.clean_text.strip()
+            if mod.origin == ModOrigin.ENCHANT and txt.lower().startswith("allocates "):
+                nb = resolve_notable_from_text(txt)
+                if nb is not None:
+                    effs = nb.stats_tr if (lang == "tr" and nb.stats_tr) else nb.stats_en
+                    eff_txt = f" — {effs[0]}" if effs else ""
+                    segs.append(f"✦ {format_notable_display(nb, lang)}{eff_txt}")
+                else:
+                    segs.append(f"✦ {txt}")
+                break
         for d in cand.deltas[:6]:
             c1 = f"{d.candidate_val:.1f}" if d.candidate_val != int(d.candidate_val) else f"{int(d.candidate_val)}"
             if is_custom:

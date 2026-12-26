@@ -447,3 +447,224 @@ def test_dashboard_and_live_search_anoint_ui_and_preview():
     assert any("Stormcharged" in c for c in conds)
     assert any("Spirit (All)" in c and "35" in c for c in conds)
     live.close()
+
+
+def test_any_anoint_trade2_query_and_summaries():
+    set_language("tr")
+    m = StatMatcher()
+    uf = UpgradeFinder(AppConfig(language="tr"), None, m, None)
+
+    amu_item = ParsedItem(raw_text="", item_class="Amulets")
+    rows = [
+        TradeFilterRow(
+            label="# to Spirit",
+            stat_id="explicit.stat_3981240776",
+            enabled=True,
+            min_val=30.0,
+        ),
+        TradeFilterRow(
+            label="# to Intelligence",
+            stat_id="explicit.stat_328541901",
+            enabled=True,
+            min_val=20.0,
+        ),
+        TradeFilterRow(
+            label="Allocates # (Herhangi Bir Pasif)",
+            stat_id=ANOINTS_ENCHANT_STAT_ID,
+            enabled=True,
+            origin_tag="ENC",
+            option_id=None,
+            option_text="",
+        ),
+    ]
+
+    # StatMatcher.build_trade_query emits clean presence filter without value key
+    payload = m.build_trade_query(amu_item, rows, match_all=True)
+    flts = payload["query"]["stats"][0]["filters"]
+    assert {"id": ANOINTS_ENCHANT_STAT_ID} in flts
+    assert not any(f["id"] == ANOINTS_ENCHANT_STAT_ID and "value" in f for f in flts)
+
+    # UpgradeFinder.build_custom_query preserves presence filter alongside Spirit & Int
+    opts = UpgradeSearchOptions(
+        max_budget=5.0,
+        budget_currency="exalted_eq",
+        search_mode="custom",
+        item_class_override="Amulets",
+        rarity_filter="rare",
+        match_all_mods=True,
+    )
+    custom_payload = uf.build_custom_query("Amulets", rows, opts)
+    c_flts = custom_payload["query"]["stats"][0]["filters"]
+    assert {"id": ANOINTS_ENCHANT_STAT_ID} in c_flts
+    assert {"id": "explicit.stat_3981240776", "value": {"min": 30.0}} in c_flts
+    assert {"id": "explicit.stat_328541901", "value": {"min": 20.0}} in c_flts
+
+    # Human query summary renders localized Any Anoint text
+    assert "Allocates: Herhangi" in format_human_query_summary(custom_payload)
+    set_language("en")
+    assert "Allocates: Any" in format_human_query_summary(custom_payload)
+    set_language("tr")
+
+
+def test_any_anoint_ui_results_preview_and_live_search():
+    from poe2_exalt_overlay.models import TradeListing, UpgradeSearchResult
+    from poe2_exalt_overlay.ui.dashboard_window import DashboardWindow
+    from poe2_exalt_overlay.ui.item_preview_popup import ItemPreviewPopup
+    from poe2_exalt_overlay.ui.live_search_window import (
+        LiveSearchWindow,
+        format_payload_conditions,
+    )
+
+    app = _get_app()
+    set_language("tr")
+    m = StatMatcher()
+    uf = UpgradeFinder(AppConfig(language="tr"), None, m, None)
+
+    dash = DashboardWindow(AppConfig(language="tr"))
+    dash.set_stat_catalog_provider(m)
+    dash.open_upgrade_tab()
+    dash._on_paperdoll_custom_requested("Kolye")
+    app.processEvents()
+    idx = dash.upg_class_combo.findData("Amulets")
+    assert idx >= 0
+    dash.upg_class_combo.setCurrentIndex(idx)
+    app.processEvents()
+
+    # 1) Clicking ✦ Herhangi adds non-numeric ENC presence row
+    assert dash.upg_anoint_any_btn.isVisibleTo(dash.upg_builder_bar)
+    dash.upg_anoint_any_btn.click()
+    app.processEvents()
+    rows = dash.custom_filter_rows()
+    any_rows = [r for r in rows if r.stat_id == ANOINTS_ENCHANT_STAT_ID and r.option_id is None]
+    assert len(any_rows) == 1
+    any_fw = next(fw for fw in dash._custom_filter_widgets if fw.row.stat_id == ANOINTS_ENCHANT_STAT_ID)
+    assert any_fw.min_edit is None and any_fw.max_edit is None
+
+    # 2) Selecting a specific Notable replaces the redundant Any Anoint row cleanly
+    dash._add_anoint_notable(get_notable_by_id(38535))
+    app.processEvents()
+    an_rows = [r for r in dash.custom_filter_rows() if r.stat_id == ANOINTS_ENCHANT_STAT_ID]
+    assert len(an_rows) == 1 and an_rows[0].option_id == 38535
+
+    # 3) Blank + Anoint click re-adds Any Anoint
+    dash.clear_custom_filters()
+    dash.upg_anoint_combo.setEditText("")
+    dash._on_add_anoint_clicked()
+    assert any(r.stat_id == ANOINTS_ENCHANT_STAT_ID and r.option_id is None for r in dash.custom_filter_rows())
+
+    # 4) Picking [ENC] Allocates # from main affix picker also adds Any Anoint
+    dash.clear_custom_filters()
+    dash.upg_mod_picker_combo.setEditText("[ENC] Allocates #")
+    dash._on_add_custom_mod_clicked()
+    assert any(r.stat_id == ANOINTS_ENCHANT_STAT_ID and r.option_id is None for r in dash.custom_filter_rows())
+
+    # 5) Populate mock anointed amulet search result and verify table/pros/deltas/diff bar
+    dash._on_quick_chip_clicked(WEIGHTED_SPIRIT_STAT_ID, "stat_id", "+ Top. Ruh (Spirit)")
+    dash._on_quick_chip_clicked("pseudo.pseudo_total_intelligence", "stat_id", "+ Top. Zeka (Int)")
+    parsed_amu = parse_item_text(
+        "Item Class: Amulets\n"
+        "Rarity: Rare\n"
+        "Spirit Collar\n"
+        "Solar Amulet\n"
+        "--------\n"
+        "Item Level: 60\n"
+        "--------\n"
+        "Allocates Stormcharged (enchant)\n"
+        "--------\n"
+        "+15 to Spirit (implicit)\n"
+        "--------\n"
+        "+38 to Spirit\n"
+        "+26 to Intelligence\n"
+    )
+    lst = TradeListing(
+        listing_id="lst_anoint_1",
+        seller="AnointSeller",
+        indexed="2026-12-26T12:00:00Z",
+        age_text="2m",
+        original_amount=3.0,
+        original_currency="exalted",
+        exalted_value=3.0,
+        divine_value=0.03,
+        item_name="Spirit Collar Solar Amulet",
+        item_level=60,
+        parsed_item=parsed_amu,
+    )
+    opts = UpgradeSearchOptions(
+        max_budget=5.0,
+        budget_currency="exalted_eq",
+        search_mode="custom",
+        item_class_override="Amulets",
+        rarity_filter="rare",
+        match_all_mods=True,
+    )
+    cand = uf._custom_candidate_from_listing("Amulets", lst, opts)
+    assert cand.pros[0].startswith("✦ Allocates Stormcharged")
+    assert "Fırtına Yüklü" in cand.pros[0]
+    assert any(d.label == "Spirit" and d.candidate_val >= 50 for d in cand.deltas)
+
+    res = UpgradeSearchResult(
+        current_item=ParsedItem(raw_text="", item_class="Amulets", rarity="Rare"),
+        league="Standard",
+        query_id="q_any_anoint",
+        total=1,
+        trade_url="https://www.pathofexile.com/trade2",
+        candidates=[cand],
+    )
+    dash.set_upgrade_result(res)
+    app.processEvents()
+    assert "Stormcharged" in dash.upg_diff_lbl.text()
+    assert "Fırtına Yüklü" in dash.upg_diff_lbl.text()
+
+    # Capture updated visual preview showing ✦ Herhangi button + result row + bottom detail bar
+    dash.resize(1240, 780)
+    dash.show()
+    app.processEvents()
+    if PREVIEW_PATH.parent.is_dir():
+        dash.grab().save(str(PREVIEW_PATH))
+    dash.close()
+
+    # 6) ItemPreviewPopup renders purple Notable header + effect line
+    popup = ItemPreviewPopup()
+    popup.show_for_listing(lst, dash.geometry())
+    imp_html = popup.implicits_lbl.text()
+    assert "✦ Allocates Stormcharged" in imp_html
+    assert "Fırtına Yüklü" in imp_html
+    assert "↳" in imp_html
+    popup.close()
+
+    # 7) LiveSearchWindow round-trip for Any Anoint (no option key)
+    live = LiveSearchWindow()
+    live.set_catalog_provider(m)
+    in_payload = {
+        "query": {
+            "status": {"option": "securable"},
+            "filters": {
+                "type_filters": {
+                    "filters": {
+                        "category": {"option": "accessory.amulet"},
+                        "rarity": {"option": "rare"},
+                    }
+                }
+            },
+            "stats": [
+                {
+                    "type": "and",
+                    "filters": [
+                        {"id": ANOINTS_ENCHANT_STAT_ID},
+                        {"id": "explicit.stat_3981240776", "value": {"min": 20.0}},
+                    ],
+                }
+            ],
+        },
+        "sort": {"price": "asc"},
+    }
+    live.prefill_from_payload(in_payload)
+    app.processEvents()
+    out_payload = live.build_current_payload()
+    an_flts = out_payload["query"]["stats"][0]["filters"]
+    assert {"id": ANOINTS_ENCHANT_STAT_ID} in an_flts
+    assert not any(f["id"] == ANOINTS_ENCHANT_STAT_ID and "value" in f for f in an_flts)
+    conds = format_payload_conditions(out_payload, stat_labels=live._stat_label_map)
+    assert any("Allocates: Herhangi" in c for c in conds)
+    live.close()
+

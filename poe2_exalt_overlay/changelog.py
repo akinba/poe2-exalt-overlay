@@ -21,6 +21,39 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.53.0",
+        date="2026-12-26",
+        title={
+            "tr": "Herhangi Bir Anoint ('Allocates #') Arama & Sonuçlarda Pasif Önizlemesi",
+            "en": "Any Anoint ('Allocates #') Search & Result Notable Previews",
+            "zh": "任意涂油 ('Allocates #') 搜索与结果天赋预览",
+        },
+        features={
+            "tr": [
+                "Kolyelerde belirli bir pasif seçmeden **herhangi bir pasif nodu atanmış (anointed)** ilanları tek tıkla aramak için **`✦ Herhangi`** butonu ve `★ Herhangi Bir Anoint (Tümü)` seçeneği eklendi (Trade2'ye temiz `{\"id\": \"enchant.stat_2954116742\"}` varlık filtresi gönderir).",
+                "Yükseltme Bul'da `+ Anoint` kutusunu boş bırakarak ekleme veya ana affix listesinden `[ENC] Allocates #` seçme de doğrudan herhangi bir anoint filtresi ekler; sonradan belirli bir Notable seçilirse eski `Herhangi` satırı otomatik olarak değiştirilir.",
+                "Canlı Arama Stüdyosu'nda (`SharedStatFilterRow`) `Allocates #` boş bırakıldığında veya `★ Herhangi Bir Anoint (Tümü)` seçildiğinde herhangi bir anoint filtresi oluşturulur ve `Allocates: Herhangi` etiketiyle özetlenir.",
+                "Yükseltme Bul sonuç tablosu (öncelikli `✦ Allocates ...`), alt detay çubuğu (pasif adı + ilk etki satırı) ve `ItemPreviewPopup` önizleme kartı (mor `✦ Allocates` başlığı + `↳` etki satırları) artık atanan pasif yeteneği doğrudan gösterir.",
+                "Özel arama sonuçlarının `deltas` listesine `Spirit` eklendi.",
+            ],
+            "en": [
+                "Added a one-click **`✦ Any`** button and `★ Any Anoint (Allocates #)` dropdown option to find amulets anointed with **ANY** passive node (emits a clean Trade2 presence filter `{\"id\": \"enchant.stat_2954116742\"}` without an `option` constraint).",
+                "Leaving the Anoint input blank and clicking `+ Anoint`, or picking `[ENC] Allocates #` from the main affix picker, adds the Any Anoint filter directly; selecting a specific Notable later automatically replaces the redundant Any Anoint row.",
+                "Live Search Studio (`SharedStatFilterRow`) supports blank / `★ Any Anoint` round-tripping and summarizes it as `Allocates: Any`.",
+                "Upgrade Finder results now prioritize `✦ Allocates ...` at the front of the mod summary column, show the notable name and first effect line in the bottom detail bar, and render purple `✦ Allocates` headers with `↳` passive effect lines in `ItemPreviewPopup`.",
+                "Added `Spirit` to custom search candidate `deltas`.",
+            ],
+            "zh": [
+                "新增一键 **`✦ 任意`** 按钮与 `★ 任意涂油 (Allocates #)` 选项，用于搜索带有**任意**核心天赋涂油的项链（发送无 `option` 限制的 Trade2 存在筛选 `{\"id\": \"enchant.stat_2954116742\"}`）。",
+                "涂油框留空点击 `+ 涂油` 或在主词缀列表中选择 `[ENC] Allocates #` 均会直接添加任意涂油筛选；之后再选择具体核心天赋时会自动替换旧的任意涂油行。",
+                "实时监控工作室（`SharedStatFilterRow`）现支持留空 / `★ 任意涂油` 往返解析并显示为 `Allocates: 任意`。",
+                "升级查找结果列表现优先显示 `✦ Allocates ...`，底部详情栏显示节点名称及首条效果，`ItemPreviewPopup` 预览卡以紫色标题及 `↳` 效果行展示已涂油天赋。",
+                "在自定义搜索候选物品的 `deltas` 中新增 `Spirit` 指标。",
+            ],
+        },
+        fixes={},
+    ),
+    ChangelogEntry(
         version="1.52.0",
         date="2026-12-26",
         title={

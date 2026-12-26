@@ -692,6 +692,29 @@ class ItemPreviewPopup(QFrame):
                             f"<span style='color:#A6D8FF;'>{html.escape(mod.clean_text)}</span>"
                         )
                 elif mod.origin == ModOrigin.ENCHANT:
+                    clean_m = mod.clean_text.strip()
+                    if clean_m.lower().startswith("allocates "):
+                        from ..i18n import get_language
+                        from ..notable_passives import resolve_notable_from_text
+
+                        nb = resolve_notable_from_text(clean_m)
+                        if nb is not None:
+                            lang = get_language()
+                            hdr = (
+                                f"<span style='color:#D8A8FF;font-weight:700;'>"
+                                f"✦ Allocates {html.escape(nb.name)}</span>"
+                            )
+                            if lang == "tr" and nb.tr_name and nb.tr_name.lower() != nb.name.lower():
+                                hdr += f" <span style='color:#B494E0;'>({html.escape(nb.tr_name)})</span>"
+                            imp_lines.append(hdr)
+                            eff_lines = (nb.stats_tr if (lang == "tr" and nb.stats_tr) else nb.stats_en)[:3]
+                            for st_ln in eff_lines:
+                                if st_ln:
+                                    imp_lines.append(
+                                        f"<span style='color:#9BB6E8;font-size:10px;'>"
+                                        f"&nbsp;&nbsp;↳ {html.escape(st_ln)}</span>"
+                                    )
+                            continue
                     imp_lines.append(f"<span style='color:#B4C8FF;'>{html.escape(mod.clean_text)}</span>")
                 elif mod.origin == ModOrigin.IMPLICIT:
                     imp_lines.append(f"<span style='color:#8899FF;'>{html.escape(mod.clean_text)}</span>")

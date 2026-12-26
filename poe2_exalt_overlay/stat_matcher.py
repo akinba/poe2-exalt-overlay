@@ -2048,6 +2048,9 @@ class StatMatcher:
                 if row.option_id is not None:
                     stat_filters.append({"id": row.stat_id, "value": {"option": int(row.option_id)}})
                     continue
+                if row.stat_id.endswith(".stat_2954116742"):
+                    stat_filters.append({"id": row.stat_id})
+                    continue
                 lo = (-row.max_val if row.max_val is not None else None) if row.invert else row.min_val
                 hi = (-row.min_val if row.min_val is not None else None) if row.invert else row.max_val
                 val_obj: dict[str, float] = {}

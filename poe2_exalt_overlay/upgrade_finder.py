@@ -156,6 +156,7 @@ _SKILL_LEVEL_RE = re.compile(r"\+?(\d+)\s+to\s+Level\s+of\s+all.*Skills", re.IGN
 _SPELL_DMG_RE = re.compile(r"(\d+(?:\.\d+)?)%\s+increased\s+Spell\s+Damage", re.IGNORECASE)
 _CAST_SPD_RE = re.compile(r"(\d+(?:\.\d+)?)%\s+increased\s+Cast\s+Speed", re.IGNORECASE)
 _CHAOS_RES_RE = re.compile(r"([+-]?\d+(?:\.\d+)?)%\s+to\s+Chaos\s+Resistance", re.IGNORECASE)
+_SPIRIT_RE = re.compile(r"^\s*\+?(\d+(?:\.\d+)?)\s+to\s+Spirit\b", re.IGNORECASE)
 
 
 def is_slot_compatible(item: ParsedItem, slot: str) -> bool:
@@ -348,6 +349,7 @@ def extract_item_metrics(item: ParsedItem) -> dict[str, float]:
     spell_dmg = 0.0
     cast_spd = 0.0
     chaos_res = 0.0
+    mod_spirit = 0.0
     for mod in item.mods:
         txt = mod.clean_text
         m_ms = _MOVEMENT_SPEED_RE.search(txt)
@@ -365,10 +367,14 @@ def extract_item_metrics(item: ParsedItem) -> dict[str, float]:
         m_cr = _CHAOS_RES_RE.search(txt)
         if m_cr:
             chaos_res += float(m_cr.group(1))
+        m_sp = _SPIRIT_RE.search(txt)
+        if m_sp:
+            mod_spirit += float(m_sp.group(1))
 
     if "total_chaos_res" in item.pseudo_totals:
         chaos_res = float(item.pseudo_totals["total_chaos_res"])
 
+    header_spirit = float(a.spirit) if a else 0.0
     return {
         "dps": float(w.total_dps) if w else 0.0,
         "pdps": float(w.phys_dps) if w else 0.0,
@@ -380,7 +386,7 @@ def extract_item_metrics(item: ParsedItem) -> dict[str, float]:
         "energy_shield": es,
         "total_def": round(armour + evasion + (es * 2.5), 1),
         "block": float(a.block_chance) if a else 0.0,
-        "spirit": float(a.spirit) if a else 0.0,
+        "spirit": max(header_spirit, mod_spirit),
         "life": float(item.pseudo_totals.get("total_life", 0.0)),
         "ele_res": float(item.pseudo_totals.get("total_ele_res", 0.0)),
         "all_res": float(item.pseudo_totals.get("total_all_res", 0.0)),
@@ -1047,14 +1053,29 @@ class UpgradeFinder:
             stat_deltas.append(UpgradeStatDelta(label=t("upg.stat.ele_res"), current_val=0.0, candidate_val=m["ele_res"], delta=m["ele_res"], unit="%"))
         if m["chaos_res"] > 0:
             stat_deltas.append(UpgradeStatDelta(label="Chaos Res", current_val=0.0, candidate_val=m["chaos_res"], delta=m["chaos_res"], unit="%"))
+        if m["spirit"] > 0:
+            stat_deltas.append(UpgradeStatDelta(label="Spirit", current_val=0.0, candidate_val=m["spirit"], delta=m["spirit"]))
         if m["move_speed"] > 0:
             stat_deltas.append(UpgradeStatDelta(label="Move", current_val=0.0, candidate_val=m["move_speed"], delta=m["move_speed"], unit="%"))
 
-        key_mods = [
-            mod.clean_text
-            for mod in cand.mods
-            if mod.origin != ModOrigin.RUNE
-        ]
+        anoint_mods: list[str] = []
+        other_mods: list[str] = []
+        for mod in cand.mods:
+            if mod.origin == ModOrigin.RUNE:
+                continue
+            txt = mod.clean_text.strip()
+            if mod.origin == ModOrigin.ENCHANT and txt.lower().startswith("allocates "):
+                from .i18n import get_language
+                from .notable_passives import format_notable_display, resolve_notable_from_text
+
+                nb = resolve_notable_from_text(txt)
+                if nb is not None:
+                    anoint_mods.append(f"✦ Allocates {format_notable_display(nb, get_language())}")
+                else:
+                    anoint_mods.append(f"✦ {txt}")
+            else:
+                other_mods.append(mod.clean_text)
+        key_mods = anoint_mods + other_mods
         score = round(_composite_power_score(m) + cand_p, 1)
         return UpgradeCandidate(
             listing=listing,

@@ -290,7 +290,12 @@ class _FilterRowWidget(QWidget):
         self.cmp_toggle: _ComparisonToggle | None = None
         self.min_spin: QDoubleSpinBox | None = None
         self._is_float = False
-        if row.value is not None and row.option_id is None and row.filter_kind != "corrupted":
+        if (
+            row.value is not None
+            and row.option_id is None
+            and not (row.stat_id and row.stat_id.endswith(".stat_2954116742"))
+            and row.filter_kind != "corrupted"
+        ):
             # Mevcut min/max sınırlarından başlangıç düğme durumunu türet
             if row.min_val is not None and row.max_val is not None and row.min_val == row.max_val:
                 init_dir, init_eq, init_val = "", True, row.min_val
