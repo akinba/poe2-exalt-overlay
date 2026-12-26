@@ -50,13 +50,14 @@ from ..alerts import play_live_drop_alert, stop_live_drop_alert
 from ..i18n import t
 from ..live_watches_store import SavedLiveWatch
 from ..models import CurrencyRates, TradeListing
+from ..notable_passives import ANOINTS_ENCHANT_STAT_ID, get_notable_by_id
 from ..smart_search_presets import (
     ItemSuggestion,
     SmartPresetChip,
     format_human_query_summary,
     strip_suggestion_suffix,
 )
-from ..stat_matcher import CATEGORIES, build_trade_site_url, to_live_trade_url
+from ..stat_matcher import CATEGORIES, WEIGHTED_SPIRIT_STAT_ID, build_trade_site_url, to_live_trade_url
 from ..win_hook import flash_window_taskbar
 from .search_studio import (
     SharedCorruptToggle,
@@ -297,6 +298,9 @@ class LiveStatFilterSpec:
     min_val: float | None = None
     max_val: float | None = None
     display: str = ""
+    option_id: int | None = None
+    option_text: str = ""
+    invert: bool = False
 
 
 _LIVE_PRICE_CURRENCIES: tuple[tuple[str, str], ...] = (
@@ -556,11 +560,34 @@ def format_payload_conditions(
     for grp in q_obj.get("stats") or []:
         if not isinstance(grp, dict):
             continue
-        for flt in grp.get("filters") or []:
+        grp_type = str(grp.get("type") or "and").strip().lower()
+        grp_filters = grp.get("filters") or []
+        if grp_type == "weight" and any("stat_3981240776" in str(f.get("id") or "") for f in grp_filters if isinstance(f, dict)):
+            gv = grp.get("value") if isinstance(grp.get("value"), dict) else {}
+            v_min, v_max = gv.get("min"), gv.get("max")
+            if v_min is not None and v_max is not None:
+                stat_entries.append(f"Spirit (All) {_fmt_num(v_min)}–{_fmt_num(v_max)}")
+            elif v_min is not None:
+                stat_entries.append(f"Spirit (All) ≥ {_fmt_num(v_min)}")
+            elif v_max is not None:
+                stat_entries.append(f"Spirit (All) ≤ {_fmt_num(v_max)}")
+            else:
+                stat_entries.append("Spirit (All)")
+            continue
+        for flt in grp_filters:
             if not isinstance(flt, dict) or not flt.get("id"):
                 continue
             sid = str(flt["id"])
             val = flt.get("value") if isinstance(flt.get("value"), dict) else {}
+            if "option" in val and sid.endswith(".stat_2954116742"):
+                from ..notable_passives import get_notable_by_id
+
+                try:
+                    nb = get_notable_by_id(int(val["option"]))
+                except (ValueError, TypeError):
+                    nb = None
+                stat_entries.append(f"Allocates: {nb.name if nb else val['option']}")
+                continue
             s_lbl = _shorten_stat_label(sid, stat_labels)
             v_min, v_max = val.get("min"), val.get("max")
             if v_min is not None and v_max is not None:
@@ -693,15 +720,42 @@ def build_live_search_payload(
         q_obj["filters"] = filters
 
     stat_filters: list[dict[str, Any]] = []
+    weight_groups: list[dict[str, Any]] = []
     for st in spec.stats:
         sid = (st.stat_id or "").strip()
         if not sid:
             continue
+        if sid == WEIGHTED_SPIRIT_STAT_ID:
+            w_val: dict[str, float] = {}
+            lo, hi = st.min_val, st.max_val
+            if st.invert:
+                lo, hi = (-hi if hi is not None else None), (-lo if lo is not None else None)
+            if lo is not None:
+                w_val["min"] = float(lo)
+            if hi is not None:
+                w_val["max"] = float(hi)
+            w_grp: dict[str, Any] = {
+                "type": "weight",
+                "filters": [
+                    {"id": f"{orig}.stat_3981240776", "value": {"weight": 1}}
+                    for orig in ("explicit", "implicit", "fractured", "desecrated", "enchant")
+                ],
+            }
+            if w_val:
+                w_grp["value"] = w_val
+            weight_groups.append(w_grp)
+            continue
+        if st.option_id is not None:
+            stat_filters.append({"id": sid, "value": {"option": int(st.option_id)}})
+            continue
         val_obj: dict[str, float] = {}
-        if st.min_val is not None:
-            val_obj["min"] = float(st.min_val)
-        if st.max_val is not None:
-            val_obj["max"] = float(st.max_val)
+        lo, hi = st.min_val, st.max_val
+        if st.invert:
+            lo, hi = (-hi if hi is not None else None), (-lo if lo is not None else None)
+        if lo is not None:
+            val_obj["min"] = float(lo)
+        if hi is not None:
+            val_obj["max"] = float(hi)
         entry: dict[str, Any] = {"id": sid}
         if val_obj:
             entry["value"] = val_obj
@@ -709,13 +763,16 @@ def build_live_search_payload(
 
     grp_type = str(preserved.get("stats_group_type") or "and").strip().lower()
     grp_val = preserved.get("stats_group_value")
+    stats_out: list[dict[str, Any]] = []
     if stat_filters and grp_type and grp_type != "and":
         stat_group: dict[str, Any] = {"type": grp_type, "filters": stat_filters}
         if isinstance(grp_val, dict) and grp_val:
             stat_group["value"] = copy.deepcopy(grp_val)
-        q_obj["stats"] = [stat_group]
-    else:
-        q_obj["stats"] = [{"type": "and", "filters": stat_filters}]
+        stats_out.append(stat_group)
+    elif stat_filters or not weight_groups:
+        stats_out.append({"type": "and", "filters": stat_filters})
+    stats_out.extend(weight_groups)
+    q_obj["stats"] = stats_out
     return {"query": q_obj, "sort": {"price": "asc"}}
 
 
@@ -760,6 +817,8 @@ class _LiveStatFilterRow(SharedStatFilterRow):
         stat_id: str = "",
         min_val: float | None = None,
         max_val: float | None = None,
+        option_id: int | None = None,
+        option_text: str = "",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(
@@ -767,6 +826,8 @@ class _LiveStatFilterRow(SharedStatFilterRow):
             stat_id=stat_id,
             min_val=min_val,
             max_val=max_val,
+            option_id=option_id,
+            option_text=option_text,
             parent=parent,
         )
 
@@ -779,6 +840,9 @@ class _LiveStatFilterRow(SharedStatFilterRow):
             min_val=uni.min_val,
             max_val=uni.max_val,
             display=uni.display,
+            option_id=uni.option_id,
+            option_text=uni.option_text,
+            invert=uni.invert,
         )
 
 
@@ -1496,6 +1560,9 @@ class LiveSearchWindow(QDialog):
                         self._stat_label_map[sid] = disp
             except Exception:
                 pass
+        self._stat_label_map.setdefault(WEIGHTED_SPIRIT_STAT_ID, "+# total to Spirit (Explicit + Implicit)")
+        self._stat_label_map.setdefault(ANOINTS_ENCHANT_STAT_ID, "Allocates #")
+        self._stat_label_map.setdefault("explicit.stat_3981240776", "# to Spirit")
         entries = self._current_catalog_entries()
         for row in self._stat_rows:
             row.set_entries(entries)
@@ -1671,18 +1738,39 @@ class LiveSearchWindow(QDialog):
             preserved["map_filters"] = copy.deepcopy(map_f)
 
         stat_groups = [g for g in (q_obj.get("stats") or []) if isinstance(g, dict)]
-        if stat_groups:
-            first_grp = stat_groups[0]
-            grp_type = str(first_grp.get("type") or "and").strip().lower()
-            if grp_type and grp_type != "and":
-                preserved["stats_group_type"] = grp_type
-                if isinstance(first_grp.get("value"), dict):
-                    preserved["stats_group_value"] = copy.deepcopy(first_grp["value"])
+        preserved_group = False
         for grp in stat_groups:
-            for flt in grp.get("filters") or []:
-                if not isinstance(flt, dict) or not flt.get("id"):
-                    continue
-                val = flt.get("value") or {}
+            grp_type = str(grp.get("type") or "and").strip().lower()
+            grp_filters = [f for f in (grp.get("filters") or []) if isinstance(f, dict) and f.get("id")]
+            if grp_type == "weight" and grp_filters and all("stat_3981240776" in str(f.get("id") or "") for f in grp_filters):
+                gv = grp.get("value") if isinstance(grp.get("value"), dict) else {}
+                self._add_stat_row(
+                    stat_id=WEIGHTED_SPIRIT_STAT_ID,
+                    min_val=float(gv["min"]) if gv.get("min") is not None else None,
+                    max_val=float(gv["max"]) if gv.get("max") is not None else None,
+                )
+                continue
+            if not preserved_group and grp_type and grp_type != "and":
+                preserved["stats_group_type"] = grp_type
+                if isinstance(grp.get("value"), dict):
+                    preserved["stats_group_value"] = copy.deepcopy(grp["value"])
+                preserved_group = True
+            for flt in grp_filters:
+                val = flt.get("value") if isinstance(flt.get("value"), dict) else {}
+                opt_raw = val.get("option") if isinstance(val, dict) else None
+                if opt_raw is not None:
+                    try:
+                        opt_id = int(opt_raw)
+                    except (TypeError, ValueError):
+                        opt_id = None
+                    if opt_id is not None:
+                        nb = get_notable_by_id(opt_id)
+                        self._add_stat_row(
+                            stat_id=str(flt["id"]),
+                            option_id=opt_id,
+                            option_text=nb.name if nb is not None else str(opt_id),
+                        )
+                        continue
                 self._add_stat_row(
                     stat_id=str(flt["id"]),
                     min_val=float(val["min"]) if isinstance(val, dict) and val.get("min") is not None else None,
@@ -2922,12 +3010,16 @@ class LiveSearchWindow(QDialog):
         stat_id: str = "",
         min_val: float | None = None,
         max_val: float | None = None,
+        option_id: int | None = None,
+        option_text: str = "",
     ) -> _LiveStatFilterRow:
         row = _LiveStatFilterRow(
             self._current_catalog_entries(),
             stat_id=stat_id,
             min_val=min_val,
             max_val=max_val,
+            option_id=option_id,
+            option_text=option_text,
             parent=self.filter_card,
         )
         row.removed.connect(self._remove_stat_row)

@@ -1180,6 +1180,9 @@ class PoE2OverlayController(QObject):
             self._shop_rates = rates
             if hasattr(self, "live_search_win"):
                 self.live_search_win.set_rates(rates)
+                self.live_search_win.set_catalog_provider(self.matcher)
+            if hasattr(self, "dashboard"):
+                self.dashboard.set_stat_catalog_provider(self.matcher)
             self._last_market_quotes = list(quotes)
             self.dashboard.set_leagues(leagues, active)
             self.dashboard.set_rates_header(rates)
@@ -3084,6 +3087,8 @@ class PoE2OverlayController(QObject):
         load_client_lang_map.cache_clear()
         self.dashboard.set_item_name_catalog(self.matcher.all_item_names())
         self.dashboard.set_stat_catalog_provider(self.matcher)
+        if hasattr(self, "live_search_win"):
+            self.live_search_win.set_catalog_provider(self.matcher)
         if hasattr(self, "cheatsheet"):
             self.cheatsheet.retranslate_ui()
         if hasattr(self.dashboard, "paperdoll"):

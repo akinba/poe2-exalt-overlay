@@ -22,6 +22,19 @@ import httpx
 from .config import get_cache_dir
 from .i18n import t
 from .models import ItemMod, ModOrigin, ParsedItem, TradeFilterRow
+from .notable_passives import (
+    ANOINTS_ENCHANT_STAT_ID,
+    ANOINTS_EXPLICIT_STAT_ID,
+    NotablePassive,
+    get_notable_by_id,
+    merge_live_notable_options,
+    notables_as_trade_options,
+    reset_notable_passives_cache,
+    resolve_notable_from_text,
+)
+
+WEIGHTED_SPIRIT_STAT_ID = "weighted:spirit_total"
+_EQUIPMENT_SPIRIT_ORIGINS = ("explicit", "implicit", "fractured", "desecrated", "enchant")
 
 CATEGORIES: dict[str, str] = {
     "Gloves": "armour.gloves",
@@ -508,6 +521,7 @@ class StatMatcher:
         self._index: dict[str, list[dict[str, Any]]] = {}
         self._catalog_entries: list[dict[str, Any]] = []
         self._catalog_class_cache: dict[str, list[dict[str, Any]]] = {}
+        self._stat_options: dict[str, list[dict[str, Any]]] = {}
         self._base_items: dict[str, str] = {}
         self._unique_items: dict[str, str] = {}
         self._base_lower: dict[str, str] = {}
@@ -517,10 +531,12 @@ class StatMatcher:
 
     def reload_data_catalogs(self) -> None:
         """Sıcak veri paketi güncellemesi veya geri dönüşü sonrası katalogları temizleyip yeniden yükler."""
+        reset_notable_passives_cache()
         with self._lock:
             self._index = {}
             self._catalog_entries = []
             self._catalog_class_cache.clear()
+            self._stat_options = {}
             self._base_items = {}
             self._unique_items = {}
             self._base_lower = {}
@@ -857,7 +873,7 @@ class StatMatcher:
                         existing_index_sids.add((idx_key, str(cg), str(csid)))
 
             api_templates_lower: set[str] = set()
-            parsed_entries: list[tuple[str, str, str, str]] = []
+            parsed_entries: list[tuple[str, str, str, str, list[dict[str, Any]]]] = []
             for group in payload["result"]:
                 if not isinstance(group, dict):
                     continue
@@ -873,9 +889,22 @@ class StatMatcher:
                         continue
                     tmpl = normalize_mod_template(text)
                     api_templates_lower.add(tmpl.lower())
-                    parsed_entries.append((g_id, str(sid), str(text), tmpl))
+                    opt_obj = st.get("option")
+                    opt_list: list[dict[str, Any]] = []
+                    if isinstance(opt_obj, dict) and isinstance(opt_obj.get("options"), list):
+                        for o_ent in opt_obj["options"]:
+                            if isinstance(o_ent, dict) and o_ent.get("id") is not None and o_ent.get("text"):
+                                try:
+                                    opt_list.append({"id": int(o_ent["id"]), "text": str(o_ent["text"])})
+                                except (ValueError, TypeError):
+                                    continue
+                    parsed_entries.append((g_id, str(sid), str(text), tmpl, opt_list))
 
-            for g_id, sid, text, tmpl in parsed_entries:
+            for g_id, sid, text, tmpl, opt_list in parsed_entries:
+                if opt_list:
+                    self._stat_options[sid] = opt_list
+                    if sid.endswith(".stat_2954116742"):
+                        merge_live_notable_options(opt_list)
                 matched_entry = existing_by_sid.get(sid)
                 if matched_entry is None and "." in sid:
                     matched_entry = existing_by_unique_suffix.get(sid.split(".", 1)[1])
@@ -918,7 +947,8 @@ class StatMatcher:
                         for vk in neg_variants:
                             existing_index_sids.add((vk, g_id, sid))
 
-                if sid not in existing_by_sid and text.lower() not in existing_refs:
+                allow_dup_option_sid = bool(opt_list) and sid not in existing_by_sid
+                if allow_dup_option_sid or (sid not in existing_by_sid and text.lower() not in existing_refs):
                     new_entry = {
                         "id": entry_id,
                         "ref": text,
@@ -926,12 +956,43 @@ class StatMatcher:
                         "scope": scope,
                         "negate": False,
                         "fixed_value": None,
+                        "has_options": bool(opt_list),
                     }
                     self._catalog_entries.append(new_entry)
                     existing_by_sid[sid] = new_entry
                     existing_refs.add(text.lower())
             self._catalog_class_cache.clear()
         return True
+
+    def get_stat_options(self, stat_id: str) -> list[dict[str, Any]]:
+        sid = str(stat_id or "").strip()
+        if not sid:
+            return []
+        with self._lock:
+            cached = self._stat_options.get(sid)
+            if cached:
+                return list(cached)
+        if sid in (ANOINTS_ENCHANT_STAT_ID, ANOINTS_EXPLICIT_STAT_ID) or sid.endswith(".stat_2954116742"):
+            return notables_as_trade_options()
+        return []
+
+    def resolve_notable_option(self, text: str) -> NotablePassive | None:
+        return resolve_notable_from_text(text)
+
+    def option_label(self, stat_id: str, option_id: int) -> str:
+        sid = str(stat_id or "").strip()
+        try:
+            oid = int(option_id)
+        except (ValueError, TypeError):
+            return str(option_id)
+        if sid in (ANOINTS_ENCHANT_STAT_ID, ANOINTS_EXPLICIT_STAT_ID) or sid.endswith(".stat_2954116742"):
+            nb = get_notable_by_id(oid)
+            if nb is not None:
+                return nb.name
+        for opt in self.get_stat_options(sid):
+            if int(opt.get("id", -1)) == oid:
+                return str(opt.get("text") or oid)
+        return str(oid)
 
     def catalog_entries_for_class(self, item_class: str = "") -> list[dict[str, Any]]:
         """Affix / Stat seçici için eşya sınıfına uygun scope'lu, TR/EN/ZH aranabilir mod listesi üretir."""
@@ -943,7 +1004,7 @@ class StatMatcher:
 
         is_weapon = cls in WEAPON_CLASSES
         is_armour = cls in ARMOUR_CLASSES or cls == "All Armour"
-        best_by_ref: dict[str, tuple[int, dict[str, Any]]] = {}
+        best_by_ref: dict[str, tuple[tuple[int, int, int], dict[str, Any]]] = {}
 
         _HIGH_PRI_KEYWORDS = (
             "#% increased physical damage",
@@ -953,6 +1014,11 @@ class StatMatcher:
             "#% total elemental resistance",
             "#% increased movement speed",
             "# to spirit",
+            "# total to spirit",
+            "# total to intelligence",
+            "# total to strength",
+            "# total to dexterity",
+            "allocates #",
             "# to level of all",
             "#% to critical",
             "#% increased spell damage",
@@ -970,20 +1036,22 @@ class StatMatcher:
             ref = str(entry.get("ref") or "").strip().replace("\n", " ")
             ids = entry.get("ids") or {}
             scope = str(entry.get("scope") or "any")
+            has_options = bool(entry.get("has_options", False))
             if not ref or not ids:
                 continue
             ref_low = ref.lower()
             if entry_id.startswith("dummy_") or "dnt-unused" in ref_low:
                 continue
 
-            # Silah seçiliyken zırh local modlarını veya tam tersini ele
+            # Silah seçiliyken zırh local modlarını veya tam tersini ele (Belts için Charm Slot istisnası)
             if cls:
                 if is_weapon and scope == "armour":
                     continue
                 if not is_weapon and scope == "weapon":
                     continue
                 if (not is_weapon and not is_armour) and scope == "local":
-                    continue
+                    if not (cls == "Belts" and "charm slot" in ref_low):
+                        continue
                 if is_armour and not is_weapon and scope == "local":
                     norm_ref_low = normalize_mod_template(ref_low).lstrip("+")
                     if any(kw in norm_ref_low for kw in _WEAPON_ONLY_LOCAL_KEYWORDS):
@@ -1022,21 +1090,55 @@ class StatMatcher:
                 }.get(first_k, "MOD")
                 id_score = 1
 
+            # Class-aware collision tie-breaker (fixes # to Spirit, Spell More Damage, Mana on Kill, etc.)
+            context_score = 0
+            eid_low = entry_id.lower()
+            if eid_low == "base_spirit_from_equipment" or stat_id.endswith(".stat_3981240776"):
+                context_score = 5
+            elif eid_low == "base_spirit" or stat_id.endswith(".stat_2704225257"):
+                context_score = -5
+            elif eid_low == "foci_mod_all_spell_damage_+%_final" or eid_low.startswith("foci_mod_"):
+                context_score = 4 if cls == "Foci" else -3
+            elif eid_low.startswith("wand_mod_"):
+                context_score = 4 if cls == "Wands" else -3
+            elif eid_low.startswith("staff_mod_"):
+                context_score = 4 if cls == "Staves" else -3
+            elif eid_low == "local_spirit_+%":
+                context_score = 4 if cls == "Sceptres" else -3
+            elif eid_low == "spirit_+%":
+                context_score = 4 if cls != "Sceptres" else -2
+            elif eid_low == "recover_%_maximum_mana_on_kill":
+                context_score = 4 if cls == "Shields" else -2
+            elif eid_low == "maximum_mana_%_gained_on_kill":
+                context_score = 4 if cls != "Shields" else -2
+            elif eid_low == "base_all_attributes":
+                context_score = 4 if is_weapon else -3
+            elif eid_low == "additional_all_attributes":
+                context_score = 4 if not is_weapon else -2
+            elif eid_low == "local_charm_slots":
+                context_score = 4 if cls == "Belts" else 1
+            elif eid_low == "local_additional_charm_slots":
+                context_score = -2
+
             if scope == "weapon":
                 scope_score = 10 if is_weapon else -5
             elif scope == "armour":
                 scope_score = 10 if is_armour else -5
             elif scope == "local":
-                scope_score = 8 if (is_weapon or is_armour) else -4
+                scope_score = 8 if (is_weapon or is_armour or (cls == "Belts" and "charm slot" in ref_low)) else -4
             elif scope == "global":
                 scope_score = 7 if (not is_weapon and not is_armour) else 2
             else:
                 scope_score = 4
 
-            total_score = scope_score * 10 + id_score
+            # Keep explicit.stat_2954116742 (Jewels) separate from enchant.stat_2954116742 (Amulets)
             ref_key = ref.lower().lstrip("+")
+            if ref_key == "allocates #":
+                continue  # Injected explicitly below with accurate class-scoped stat_id and option metadata
+
+            rank_tuple = (scope_score * 10 + id_score, context_score, len(ids))
             prev = best_by_ref.get(ref_key)
-            if prev is not None and prev[0] >= total_score:
+            if prev is not None and prev[0] >= rank_tuple:
                 continue
 
             aliases: list[str] = []
@@ -1065,11 +1167,12 @@ class StatMatcher:
                 "search_text": search_blob,
                 "invert": bool(entry.get("negate", False)),
                 "fixed_value": entry.get("fixed_value"),
-                "has_value": ("#" in ref) and (entry.get("fixed_value") is None),
+                "has_value": ("#" in ref) and (entry.get("fixed_value") is None) and (not has_options),
+                "has_options": has_options,
                 "_pri": pri,
                 "_sub": 1,
             }
-            best_by_ref[ref_key] = (total_score, rec)
+            best_by_ref[ref_key] = (rank_tuple, rec)
 
             # In PoE 2 Trade2, stats like "#% reduced Attribute Requirements" are stored as
             # "#% increased Attribute Requirements" with negative values. Expose an intuitive
@@ -1091,7 +1194,7 @@ class StatMatcher:
                     inv_display = f"[{tag}] {inv_ref}"
                     inv_blob = f"{inv_display} {ref_key} {' '.join(aliases)} {stat_id} reduced azaltılmış düşürülmüş 降低".lower()
                     best_by_ref[inv_key] = (
-                        total_score + 1,
+                        (rank_tuple[0] + 1, rank_tuple[1], rank_tuple[2]),
                         {
                             "ref": inv_ref,
                             "stat_id": stat_id,
@@ -1102,10 +1205,69 @@ class StatMatcher:
                             "invert": True,
                             "fixed_value": entry.get("fixed_value"),
                             "has_value": ("#" in inv_ref) and (entry.get("fixed_value") is None),
+                            "has_options": False,
                             "_pri": pri,
                             "_sub": 0,
                         },
                     )
+
+        # Synthetic weighted total Spirit (Explicit + Implicit + Fractured + Desecrated + Enchant)
+        if cls in ("", "Amulets", "Body Armours", "Sceptres", "All Accessories", "All Armour"):
+            best_by_ref["__weighted_spirit_total__"] = (
+                (999, 999, 999),
+                {
+                    "ref": "+# total to Spirit (Explicit + Implicit)",
+                    "stat_id": WEIGHTED_SPIRIT_STAT_ID,
+                    "tag": "PSD",
+                    "scope": "global",
+                    "display": "[PSD] +# total to Spirit (Explicit + Implicit)",
+                    "search_text": "[psd] +# total to spirit (explicit + implicit) ruh spirit toplam pseudo weighted:spirit_total 精魂",
+                    "invert": False,
+                    "fixed_value": None,
+                    "has_value": True,
+                    "has_options": False,
+                    "_pri": 0,
+                    "_sub": 0,
+                },
+            )
+
+        # Option-based Allocates # (Amulet Instilling / Megalomaniac Jewel)
+        if cls in ("", "Amulets", "All Accessories"):
+            best_by_ref["__anoint_enchant__"] = (
+                (998, 998, 998),
+                {
+                    "ref": "Allocates #",
+                    "stat_id": ANOINTS_ENCHANT_STAT_ID,
+                    "tag": "ENC",
+                    "scope": "global",
+                    "display": "[ENC] Allocates #",
+                    "search_text": f"[enc] allocates # anoint notable pasif kolye dağıtır instilled efsun 涂油 {ANOINTS_ENCHANT_STAT_ID}",
+                    "invert": False,
+                    "fixed_value": None,
+                    "has_value": False,
+                    "has_options": True,
+                    "_pri": 0,
+                    "_sub": 0,
+                },
+            )
+        if cls in ("", "Jewels"):
+            best_by_ref["__anoint_jewel__"] = (
+                (997, 997, 997),
+                {
+                    "ref": "Allocates # (Jewel)",
+                    "stat_id": ANOINTS_EXPLICIT_STAT_ID,
+                    "tag": "MOD",
+                    "scope": "global",
+                    "display": "[MOD] Allocates # (Jewel)",
+                    "search_text": f"[mod] allocates # jewel megalomaniac notable pasif dağıtır {ANOINTS_EXPLICIT_STAT_ID}",
+                    "invert": False,
+                    "fixed_value": None,
+                    "has_value": False,
+                    "has_options": True,
+                    "_pri": 0,
+                    "_sub": 1,
+                },
+            )
 
         items = [pair[1] for pair in best_by_ref.values()]
         items.sort(key=lambda d: (d["_pri"], d["_sub"], d["ref"].lower()))
@@ -1421,6 +1583,25 @@ class StatMatcher:
         merge_idx_by_stat: dict[str, int] = {}
         merge_parts_by_idx: dict[int, list[str]] = {}
         for mod in item.mods:
+            mod_stripped = mod.clean_text.strip()
+            if mod_stripped.lower().startswith("allocates ") and "jewel socket" not in mod_stripped.lower():
+                nb = resolve_notable_from_text(mod_stripped)
+                if nb is not None:
+                    is_ench = mod.origin == ModOrigin.ENCHANT
+                    rows.append(
+                        TradeFilterRow(
+                            label=f"Allocates {nb.name}",
+                            stat_id=ANOINTS_ENCHANT_STAT_ID if is_ench else ANOINTS_EXPLICIT_STAT_ID,
+                            enabled=False,
+                            origin_tag="ENC" if is_ench else "EXP",
+                            tier_tag="ENC" if is_ench else "MOD",
+                            is_key_mod=True,
+                            option_id=int(nb.option_id),
+                            option_text=nb.name,
+                        )
+                    )
+                    continue
+
             stat_id, invert, fixed_val = self.match_mod(mod, item.item_class)
             tmpl_lower = normalize_mod_template(mod.clean_text).lower().lstrip("+")
             is_granted_skill = mod.clean_text.strip().lower().startswith("grants skill:")
@@ -1803,6 +1984,7 @@ class StatMatcher:
             "map_rare_monsters",
         }
 
+        extra_stat_groups: list[dict[str, Any]] = []
         for row in filter_rows:
             if not row.enabled:
                 continue
@@ -1846,6 +2028,26 @@ class StatMatcher:
                 else:
                     continue
             elif row.stat_id:
+                if row.stat_id == WEIGHTED_SPIRIT_STAT_ID:
+                    w_val: dict[str, float] = {}
+                    if row.min_val is not None:
+                        w_val["min"] = row.min_val
+                    if row.max_val is not None:
+                        w_val["max"] = row.max_val
+                    w_grp: dict[str, Any] = {
+                        "type": "weight",
+                        "filters": [
+                            {"id": f"{orig}.stat_3981240776", "value": {"weight": 1}}
+                            for orig in _EQUIPMENT_SPIRIT_ORIGINS
+                        ],
+                    }
+                    if w_val:
+                        w_grp["value"] = w_val
+                    extra_stat_groups.append(w_grp)
+                    continue
+                if row.option_id is not None:
+                    stat_filters.append({"id": row.stat_id, "value": {"option": int(row.option_id)}})
+                    continue
                 lo = (-row.max_val if row.max_val is not None else None) if row.invert else row.min_val
                 hi = (-row.min_val if row.min_val is not None else None) if row.invert else row.max_val
                 val_obj: dict[str, float] = {}
@@ -1864,15 +2066,19 @@ class StatMatcher:
                 "type_filters": {"filters": type_filters},
             },
         }
+        stats_groups: list[dict[str, Any]] = []
         if stat_filters:
             if match_all or len(stat_filters) <= 2:
-                query_obj["stats"] = [{"type": "and", "filters": stat_filters}]
+                stats_groups.append({"type": "and", "filters": stat_filters})
             else:
-                query_obj["stats"] = [{
+                stats_groups.append({
                     "type": "count",
                     "filters": stat_filters,
                     "value": {"min": default_match_count(len(stat_filters))},
-                }]
+                })
+        stats_groups.extend(extra_stat_groups)
+        if stats_groups:
+            query_obj["stats"] = stats_groups
         if resolved_name_kind == "unique":
             query_obj["name"] = resolved_name_val
             if resolved_embedded_base:

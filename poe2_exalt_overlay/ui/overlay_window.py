@@ -229,6 +229,10 @@ class _FilterRowWidget(QWidget):
             self.tag_lbl.setStyleSheet(
                 "background:#192B29;border:1px solid #356E66;border-radius:3px;color:#7CE0D2;font-size:10px;font-weight:700;"
             )
+        elif row.origin_tag == "ENC":
+            self.tag_lbl.setStyleSheet(
+                "background:#261A33;border:1px solid #8E56B8;border-radius:3px;color:#E2B8FF;font-size:10px;font-weight:700;"
+            )
         elif row.origin_tag == "SKILL" or row.label.startswith("Grants Skill:"):
             self.tag_lbl.setStyleSheet(
                 "background:#261D36;border:1px solid #6E4A9E;border-radius:3px;color:#D0B2FF;font-size:10px;font-weight:700;"
@@ -286,7 +290,7 @@ class _FilterRowWidget(QWidget):
         self.cmp_toggle: _ComparisonToggle | None = None
         self.min_spin: QDoubleSpinBox | None = None
         self._is_float = False
-        if row.value is not None and row.filter_kind != "corrupted":
+        if row.value is not None and row.option_id is None and row.filter_kind != "corrupted":
             # Mevcut min/max sınırlarından başlangıç düğme durumunu türet
             if row.min_val is not None and row.max_val is not None and row.min_val == row.max_val:
                 init_dir, init_eq, init_val = "", True, row.min_val

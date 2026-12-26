@@ -564,7 +564,7 @@ _VERIFIED_CHIPS: dict[str, SmartPresetChip] = {
         fallback_label="+Spirit",
         group_tag="RARE",
         kind="stat",
-        stat_id="explicit.stat_2704225257",
+        stat_id="explicit.stat_3981240776",
         min_val=30.0,
     ),
     "total_es": SmartPresetChip(
@@ -617,7 +617,7 @@ _VERIFIED_CHIPS: dict[str, SmartPresetChip] = {
         fallback_label="+Zeka (Int)",
         group_tag="RARE",
         kind="stat",
-        stat_id="explicit.stat_328541901",
+        stat_id="pseudo.pseudo_total_intelligence",
         min_val=20.0,
     ),
     "charm_slot": SmartPresetChip(
@@ -870,6 +870,36 @@ def format_human_query_summary(
 
     if conditions:
         parts.extend(conditions)
+    else:
+        for grp in q_obj.get("stats") or []:
+            if not isinstance(grp, dict):
+                continue
+            g_type = str(grp.get("type") or "and")
+            g_flts = grp.get("filters") or []
+            if g_type == "weight" and any("stat_3981240776" in str(f.get("id") or "") for f in g_flts if isinstance(f, dict)):
+                g_val = grp.get("value") or {}
+                lo = g_val.get("min")
+                hi = g_val.get("max")
+                if lo is not None and hi is not None:
+                    parts.append(f"Spirit {lo:g}-{hi:g}")
+                elif lo is not None:
+                    parts.append(f"Spirit >= {lo:g}")
+                elif hi is not None:
+                    parts.append(f"Spirit <= {hi:g}")
+            else:
+                for f in g_flts:
+                    if not isinstance(f, dict):
+                        continue
+                    sid = str(f.get("id") or "")
+                    val = f.get("value") if isinstance(f.get("value"), dict) else {}
+                    if "option" in val and sid.endswith(".stat_2954116742"):
+                        from .notable_passives import get_notable_by_id
+
+                        try:
+                            nb = get_notable_by_id(int(val["option"]))
+                        except (ValueError, TypeError):
+                            nb = None
+                        parts.append(f"Allocates {nb.name if nb else val['option']}")
 
     mf = (((q_obj.get("filters") or {}).get("misc_filters") or {}).get("filters")) or {}
     corr_obj = mf.get("corrupted")

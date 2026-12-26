@@ -7,6 +7,7 @@ from typing import Any
 
 from PySide6.QtCore import QStringListModel, Qt, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QCompleter,
     QHBoxLayout,
     QLabel,
@@ -17,7 +18,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..i18n import t
+from ..i18n import get_language, t
+from ..notable_passives import (
+    ANOINTS_ENCHANT_STAT_ID,
+    NotablePassive,
+    format_notable_display,
+    format_notable_tooltip,
+    get_notable_by_id,
+    resolve_notable_from_text,
+    search_notables,
+)
 from ..smart_search_presets import (
     ItemCatalogSuggester,
     ItemSuggestion,
@@ -26,6 +36,7 @@ from ..smart_search_presets import (
     load_item_catalog_suggester,
     strip_suggestion_suffix,
 )
+from ..stat_matcher import WEIGHTED_SPIRIT_STAT_ID
 from .theme import DarkDoubleSpinBox
 
 
@@ -57,6 +68,9 @@ class UnifiedStatSpec:
     min_val: float | None = None
     max_val: float | None = None
     display: str = ""
+    option_id: int | None = None
+    option_text: str = ""
+    invert: bool = False
 
 
 class _ItemNameCompleter(QCompleter):
@@ -317,6 +331,8 @@ class SharedStatFilterRow(QWidget):
         filter_kind: str = "",
         min_val: float | None = None,
         max_val: float | None = None,
+        option_id: int | None = None,
+        option_text: str = "",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -326,6 +342,11 @@ class SharedStatFilterRow(QWidget):
         self._kind_to_display: dict[str, str] = {}
         self._selected_sid = ""
         self._selected_kind = ""
+        self._invert = False
+        self._option_id: int | None = int(option_id) if option_id is not None else None
+        self._option_text = (option_text or "").strip()
+        self._option_mode = False
+        self._notable_by_display: dict[str, NotablePassive] = {}
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 1, 0, 1)
@@ -378,6 +399,35 @@ class SharedStatFilterRow(QWidget):
         lay.addWidget(self.max_spin)
         self.max_edit = self.max_spin.lineEdit()
 
+        self.option_edit = QLineEdit()
+        self.option_edit.setPlaceholderText(t("live.flt.anoint_ph"))
+        self.option_edit.setFixedHeight(26)
+        self.option_edit.setMinimumWidth(164)
+        self.option_edit.setClearButtonEnabled(True)
+        self._opt_model = QStringListModel(self)
+        self._opt_completer = QCompleter(self._opt_model, self)
+        self._opt_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self._opt_completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
+        self._opt_completer.setMaxVisibleItems(12)
+        self.option_edit.setCompleter(self._opt_completer)
+        self._opt_completer.activated.connect(self._on_option_picked)
+        self.option_edit.textEdited.connect(self._update_option_suggestions)
+        self.option_edit.hide()
+        lay.addWidget(self.option_edit, 1)
+
+        self.option_paste_btn = QPushButton("📋")
+        self.option_paste_btn.setFixedSize(26, 26)
+        self.option_paste_btn.setToolTip(t("dash.upg.anoint_paste_tip"))
+        self.option_paste_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.option_paste_btn.setStyleSheet(
+            "QPushButton { padding: 0px; font-size: 12px; color: #E2B8FF; "
+            "background: #261A33; border: 1px solid #8E56B8; border-radius: 4px; }"
+            "QPushButton:hover { border-color: #E2B8FF; background: #332245; }"
+        )
+        self.option_paste_btn.clicked.connect(self._on_paste_option_clicked)
+        self.option_paste_btn.hide()
+        lay.addWidget(self.option_paste_btn)
+
         self.rm_btn = QPushButton("×")
         self.rm_btn.setFixedSize(26, 26)
         self.rm_btn.setToolTip(_tr("studio.stat.remove_tip", "Bu stat koşulunu kaldır"))
@@ -397,8 +447,86 @@ class SharedStatFilterRow(QWidget):
             self._update_badge(filter_kind=filter_kind)
         elif stat_id:
             self._selected_sid = stat_id
+            matched_ent = self._display_to_entry.get(self._sid_to_display.get(stat_id, ""))
+            if matched_ent is not None:
+                self._invert = bool(matched_ent.get("invert", False))
             self.stat_edit.setText(self._sid_to_display.get(stat_id, stat_id))
             self._update_badge(stat_id=stat_id)
+            if self._is_option_stat(stat_id, matched_ent) or self._option_id is not None:
+                self._set_option_mode(True)
+                if self._option_id is not None:
+                    nb = get_notable_by_id(self._option_id)
+                    if nb is not None:
+                        lang = get_language()
+                        disp = format_notable_display(nb, lang)
+                        self._option_text = nb.name
+                        self.option_edit.setText(disp)
+                        self.option_edit.setToolTip(format_notable_tooltip(nb, lang))
+                    elif self._option_text:
+                        self.option_edit.setText(self._option_text)
+                elif self._option_text:
+                    self.option_edit.setText(self._option_text)
+
+    @staticmethod
+    def _is_option_stat(stat_id: str, entry: dict[str, Any] | None = None) -> bool:
+        if entry is not None and bool(entry.get("has_options")):
+            return True
+        return (stat_id or "").endswith(".stat_2954116742")
+
+    def _set_option_mode(self, enabled: bool) -> None:
+        self._option_mode = bool(enabled)
+        self.min_spin.setVisible(not self._option_mode)
+        self.max_spin.setVisible(not self._option_mode)
+        self.option_edit.setVisible(self._option_mode)
+        self.option_paste_btn.setVisible(self._option_mode)
+        if self._option_mode and not self._notable_by_display:
+            self._update_option_suggestions("", preserve_selection=True)
+
+    def _update_option_suggestions(self, typed: str, *, preserve_selection: bool = False) -> None:
+        if not preserve_selection and not typed.strip():
+            self._option_id = None
+            self._option_text = ""
+        lang = get_language()
+        hits = search_notables(typed, limit=40)
+        self._notable_by_display.clear()
+        items: list[str] = []
+        for nb in hits:
+            disp = format_notable_display(nb, lang)
+            self._notable_by_display[disp] = nb
+            items.append(disp)
+        self._opt_model.setStringList(items)
+        if typed.strip() and items and self.option_edit.isVisible():
+            self._opt_completer.complete()
+
+    def _apply_notable(self, nb: NotablePassive) -> None:
+        lang = get_language()
+        disp = format_notable_display(nb, lang)
+        self._option_id = int(nb.option_id)
+        self._option_text = nb.name
+        self.option_edit.blockSignals(True)
+        self.option_edit.setText(disp)
+        self.option_edit.blockSignals(False)
+        self.option_edit.setToolTip(format_notable_tooltip(nb, lang))
+        self.changed.emit()
+
+    def _on_option_picked(self, text: str) -> None:
+        nb = self._notable_by_display.get(text)
+        if nb is None:
+            nb = resolve_notable_from_text(text)
+        if nb is not None:
+            self._apply_notable(nb)
+
+    def _on_paste_option_clicked(self) -> None:
+        cb = QApplication.clipboard()
+        raw = cb.text() if cb is not None else ""
+        if not (raw or "").strip():
+            self.option_edit.setToolTip(t("dash.upg.anoint_empty_clip"))
+            return
+        nb = resolve_notable_from_text(raw)
+        if nb is None:
+            self.option_edit.setToolTip(t("dash.upg.anoint_not_found"))
+            return
+        self._apply_notable(nb)
 
     def set_entries(self, entries: list[dict[str, Any]]) -> None:
         self._entries = entries
@@ -421,8 +549,10 @@ class SharedStatFilterRow(QWidget):
         if filter_kind:
             lbl = filter_kind.upper()[:6]
             col, bg, bdr = "#F3CA63", "#2A2213", "#7D6226"
-        elif stat_id.startswith("pseudo."):
+        elif stat_id == WEIGHTED_SPIRIT_STAT_ID or stat_id.startswith("pseudo."):
             lbl, col, bg, bdr = "PSEUDO", "#8AB4F8", "#17243A", "#3B629E"
+        elif stat_id == ANOINTS_ENCHANT_STAT_ID:
+            lbl, col, bg, bdr = "ENC", "#E2B8FF", "#261A33", "#8E56B8"
         elif stat_id.startswith("rune."):
             lbl, col, bg, bdr = "RUNE", "#6EE7A8", "#112E22", "#2C7D5A"
         elif stat_id.startswith("enchant."):
@@ -440,6 +570,10 @@ class SharedStatFilterRow(QWidget):
     def _update_suggestions(self, typed: str) -> None:
         q = (typed or "").strip().lower()
         if not q:
+            self._selected_sid = ""
+            self._selected_kind = ""
+            self._invert = False
+            self._set_option_mode(False)
             self._completer_model.setStringList(list(self._display_to_entry.keys())[:100])
             return
         toks = [tok for tok in q.split() if tok]
@@ -461,7 +595,14 @@ class SharedStatFilterRow(QWidget):
         if ent is not None:
             self._selected_sid = str(ent.get("stat_id") or "")
             self._selected_kind = str(ent.get("filter_kind") or "")
+            self._invert = bool(ent.get("invert", False))
             self._update_badge(stat_id=self._selected_sid, filter_kind=self._selected_kind)
+            is_opt = self._is_option_stat(self._selected_sid, ent)
+            if is_opt != self._option_mode:
+                self._option_id = None
+                self._option_text = ""
+                self.option_edit.clear()
+            self._set_option_mode(is_opt)
             self.changed.emit()
 
     def min_value(self) -> float | None:
@@ -477,6 +618,7 @@ class SharedStatFilterRow(QWidget):
         ent = self._display_to_entry.get(txt)
         sid = (str(ent.get("stat_id") or "") if ent else "") or self._selected_sid
         fk = (str(ent.get("filter_kind") or "") if ent else "") or self._selected_kind
+        inv = bool(ent.get("invert", False)) if ent is not None else self._invert
         if not sid and not fk and txt.startswith(self._MANUAL_PREFIXES):
             sid = txt
         if not sid and not fk and txt:
@@ -485,21 +627,50 @@ class SharedStatFilterRow(QWidget):
                 if q in str(e.get("search_text") or "").lower():
                     sid = str(e.get("stat_id") or "")
                     fk = str(e.get("filter_kind") or "")
+                    inv = bool(e.get("invert", False))
                     break
         if not sid and not fk:
             return None
+        opt_id: int | None = None
+        opt_txt = ""
+        if self._option_mode or self._is_option_stat(sid, ent):
+            opt_id = self._option_id
+            opt_txt = self._option_text
+            raw_opt = self.option_edit.text().strip()
+            if opt_id is None and raw_opt:
+                nb = self._notable_by_display.get(raw_opt) or resolve_notable_from_text(raw_opt)
+                if nb is not None:
+                    opt_id = int(nb.option_id)
+                    opt_txt = nb.name
+            elif raw_opt and raw_opt in self._notable_by_display:
+                nb = self._notable_by_display[raw_opt]
+                opt_id = int(nb.option_id)
+                opt_txt = nb.name
+            return UnifiedStatSpec(
+                stat_id=sid,
+                filter_kind=fk,
+                min_val=None,
+                max_val=None,
+                display=txt,
+                option_id=opt_id,
+                option_text=opt_txt,
+                invert=inv,
+            )
         return UnifiedStatSpec(
             stat_id=sid,
             filter_kind=fk,
             min_val=self.min_value(),
             max_val=self.max_value(),
             display=txt,
+            invert=inv,
         )
 
     def retranslate(self) -> None:
         self.stat_edit.setPlaceholderText(t("live.flt.stat_ph"))
         self.min_spin.setSpecialValueText(t("live.flt.min_ph"))
         self.max_spin.setSpecialValueText(t("live.flt.max_ph"))
+        self.option_edit.setPlaceholderText(t("live.flt.anoint_ph"))
+        self.option_paste_btn.setToolTip(t("dash.upg.anoint_paste_tip"))
 
 
 class SharedQueryPreviewPill(QLabel):

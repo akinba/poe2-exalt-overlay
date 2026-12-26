@@ -155,6 +155,8 @@ class TradeFilterRow:
     note: str = ""
     is_key_mod: bool = False
     is_low_value: bool = False
+    option_id: int | None = None
+    option_text: str = ""
 
 
 @dataclass

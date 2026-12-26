@@ -92,10 +92,18 @@ from ..models import (
     UpgradeSearchResult,
 )
 from ..icon_resolver import get_icon_resolver
+from ..notable_passives import (
+    ANOINTS_ENCHANT_STAT_ID,
+    NotablePassive,
+    format_notable_display,
+    format_notable_tooltip,
+    resolve_notable_from_text,
+    search_notables,
+)
 from ..samples import SAMPLES
 from ..shop_tracker import build_reprice_ladder
 from ..smart_search_presets import UniqueStatOption, get_known_unique_mods
-from ..stat_matcher import ARMOUR_CLASSES, WEAPON_CLASSES
+from ..stat_matcher import ARMOUR_CLASSES, WEAPON_CLASSES, WEIGHTED_SPIRIT_STAT_ID
 from ..upgrade_finder import SLOT_ITEM_CLASSES, SLOT_ORDER, UpgradeFinder, summarize_equipped_item
 from ..win_hook import IS_WINDOWS, set_window_topmost
 from .item_preview_popup import ItemPreviewPopup, _get_icon_fetcher
@@ -222,6 +230,10 @@ class _UpgradeFilterRowWidget(QWidget):
             tag_lbl.setStyleSheet(
                 "background:#1B2730;border:1px solid #C89B3C;border-radius:3px;color:#6FE7D8;font-size:10px;font-weight:700;"
             )
+        elif row.origin_tag == "ENC":
+            tag_lbl.setStyleSheet(
+                "background:#261A33;border:1px solid #8E56B8;border-radius:3px;color:#E2B8FF;font-size:10px;font-weight:700;"
+            )
         elif row.origin_tag in ("STAT", "PSD"):
             tag_lbl.setStyleSheet(
                 "background:#231F14;border:1px solid #967736;border-radius:3px;color:#F3CA63;font-size:10px;font-weight:700;"
@@ -253,7 +265,8 @@ class _UpgradeFilterRowWidget(QWidget):
         self.min_edit: _OptionalFloatEdit | None = None
         self.max_edit: _OptionalFloatEdit | None = None
         has_numeric = (
-            row.filter_kind not in ("corrupted", "intrinsic_skill")
+            row.option_id is None
+            and row.filter_kind not in ("corrupted", "intrinsic_skill")
             and (row.value is not None or row.min_val is not None or row.max_val is not None or bool(row.stat_id) or bool(row.filter_kind))
         )
         if has_numeric:
@@ -301,7 +314,7 @@ class DashboardWindow(QMainWindow):
     _DEFAULT_WINDOW_SIZE = (1240, 760)
     _DEFAULT_SPLITTER_SIZES: dict[str, list[int]] = {
         "upg_h": [292, 900],
-        "upg_v": [204, 304],
+        "upg_v": [260, 248],
         "shop_v": [330, 128],
         "craft_h": [295, 733],
         "craft_v": [335, 165],
@@ -1538,9 +1551,10 @@ class DashboardWindow(QMainWindow):
 
         self.upg_builder_bar = QWidget()
         self.upg_builder_bar.setStyleSheet("background:transparent;")
+        self.upg_builder_bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         bb_lay = QVBoxLayout(self.upg_builder_bar)
         bb_lay.setContentsMargins(0, 0, 0, 0)
-        bb_lay.setSpacing(4)
+        bb_lay.setSpacing(6)
 
         pick_row = QHBoxLayout()
         pick_row.setSpacing(6)
@@ -1553,6 +1567,7 @@ class DashboardWindow(QMainWindow):
         self.upg_mod_picker_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.upg_mod_picker_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.upg_mod_picker_combo.setMinimumWidth(200)
+        self.upg_mod_picker_combo.setFixedHeight(26)
         mod_edit = self.upg_mod_picker_combo.lineEdit()
         if mod_edit is not None:
             mod_edit.setPlaceholderText(t("dash.upg.mod_ph"))
@@ -1568,25 +1583,81 @@ class DashboardWindow(QMainWindow):
 
         self.upg_mod_min_edit = _OptionalFloatEdit(None, placeholder=t("dash.upg.min_ph"))
         self.upg_mod_min_edit.setFixedWidth(56)
-        self.upg_mod_min_edit.setFixedHeight(24)
+        self.upg_mod_min_edit.setFixedHeight(26)
         self.upg_mod_min_edit.returnPressed.connect(self._on_add_custom_mod_clicked)
         pick_row.addWidget(self.upg_mod_min_edit)
 
         self.upg_mod_max_edit = _OptionalFloatEdit(None, placeholder=t("dash.upg.max_ph"))
         self.upg_mod_max_edit.setFixedWidth(56)
-        self.upg_mod_max_edit.setFixedHeight(24)
+        self.upg_mod_max_edit.setFixedHeight(26)
         self.upg_mod_max_edit.returnPressed.connect(self._on_add_custom_mod_clicked)
         pick_row.addWidget(self.upg_mod_max_edit)
 
         self.upg_add_mod_btn = QPushButton(t("dash.upg.add_mod_btn"))
         self.upg_add_mod_btn.setObjectName("GoldOutlineBtn")
+        self.upg_add_mod_btn.setFixedHeight(26)
         self.upg_add_mod_btn.clicked.connect(self._on_add_custom_mod_clicked)
         pick_row.addWidget(self.upg_add_mod_btn)
 
         self.upg_clear_mods_btn = QPushButton(t("dash.upg.clear_mods_btn"))
+        self.upg_clear_mods_btn.setFixedHeight(26)
         self.upg_clear_mods_btn.clicked.connect(self.clear_custom_filters)
         pick_row.addWidget(self.upg_clear_mods_btn)
         bb_lay.addLayout(pick_row)
+
+        self.upg_anoint_row_widget = QWidget()
+        self.upg_anoint_row_widget.setStyleSheet("background:transparent;")
+        self.upg_anoint_row_widget.setFixedHeight(28)
+        self.upg_anoint_row_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        an_lay = QHBoxLayout(self.upg_anoint_row_widget)
+        an_lay.setContentsMargins(0, 0, 0, 0)
+        an_lay.setSpacing(6)
+
+        self.upg_anoint_lbl = QLabel(t("dash.upg.anoint_lbl"))
+        self.upg_anoint_lbl.setStyleSheet("color:#E2B8FF;font-size:11px;font-weight:700;background:transparent;")
+        an_lay.addWidget(self.upg_anoint_lbl)
+
+        self.upg_anoint_combo = QComboBox()
+        self.upg_anoint_combo.setEditable(True)
+        self.upg_anoint_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.upg_anoint_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.upg_anoint_combo.setMinimumWidth(200)
+        self.upg_anoint_combo.setFixedHeight(26)
+        an_edit = self.upg_anoint_combo.lineEdit()
+        if an_edit is not None:
+            an_edit.setPlaceholderText(t("dash.upg.anoint_ph"))
+            an_edit.setClearButtonEnabled(True)
+            an_edit.textEdited.connect(self._on_anoint_text_edited)
+            an_edit.returnPressed.connect(self._on_add_anoint_clicked)
+        self._upg_anoint_by_display: dict[str, NotablePassive] = {}
+        self._upg_anoint_completer_model = QStringListModel([], self)
+        self._upg_anoint_completer = QCompleter(self._upg_anoint_completer_model, self)
+        self._upg_anoint_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self._upg_anoint_completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
+        self._upg_anoint_completer.setMaxVisibleItems(12)
+        self.upg_anoint_combo.setCompleter(self._upg_anoint_completer)
+        an_lay.addWidget(self.upg_anoint_combo, 1)
+
+        self.upg_anoint_paste_btn = QPushButton(t("dash.upg.anoint_paste_btn"))
+        self.upg_anoint_paste_btn.setToolTip(t("dash.upg.anoint_paste_tip"))
+        self.upg_anoint_paste_btn.setFixedHeight(26)
+        self.upg_anoint_paste_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.upg_anoint_paste_btn.setStyleSheet(
+            "QPushButton { background:#261A33; border:1px solid #8E56B8; border-radius:4px; "
+            "color:#E2B8FF; font-size:11px; font-weight:700; padding:0px 10px; }"
+            "QPushButton:hover { background:#352447; border-color:#E8C6FF; color:#FFFFFF; }"
+        )
+        self.upg_anoint_paste_btn.clicked.connect(self._on_paste_anoint_clicked)
+        an_lay.addWidget(self.upg_anoint_paste_btn)
+
+        self.upg_anoint_add_btn = QPushButton(t("dash.upg.anoint_add_btn"))
+        self.upg_anoint_add_btn.setObjectName("GoldOutlineBtn")
+        self.upg_anoint_add_btn.setFixedHeight(26)
+        self.upg_anoint_add_btn.clicked.connect(self._on_add_anoint_clicked)
+        an_lay.addWidget(self.upg_anoint_add_btn)
+
+        self.upg_anoint_row_widget.setVisible(False)
+        bb_lay.addWidget(self.upg_anoint_row_widget)
 
         quick_row = QHBoxLayout()
         quick_row.setSpacing(5)
@@ -1596,6 +1667,8 @@ class DashboardWindow(QMainWindow):
 
         self.upg_quick_chips_host = QWidget()
         self.upg_quick_chips_host.setStyleSheet("background:transparent;")
+        self.upg_quick_chips_host.setFixedHeight(24)
+        self.upg_quick_chips_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.upg_quick_chips_layout = QHBoxLayout(self.upg_quick_chips_host)
         self.upg_quick_chips_layout.setContentsMargins(0, 0, 0, 0)
         self.upg_quick_chips_layout.setSpacing(4)
@@ -1625,7 +1698,7 @@ class DashboardWindow(QMainWindow):
         self.upg_custom_filters_scroll = QScrollArea()
         self.upg_custom_filters_scroll.setObjectName("UpgradeFiltersScroll")
         self.upg_custom_filters_scroll.setWidgetResizable(True)
-        self.upg_custom_filters_scroll.setMinimumHeight(48)
+        self.upg_custom_filters_scroll.setMinimumHeight(76)
         self.upg_custom_filters_scroll.setStyleSheet(
             "QScrollArea#UpgradeFiltersScroll { background-color: #131722; border: 1px solid #232A3B; border-radius: 5px; }"
         )
@@ -2760,6 +2833,15 @@ class DashboardWindow(QMainWindow):
         self.upg_mod_max_edit.setPlaceholderText(t("dash.upg.max_ph"))
         self.upg_add_mod_btn.setText(t("dash.upg.add_mod_btn"))
         self.upg_clear_mods_btn.setText(t("dash.upg.clear_mods_btn"))
+        if hasattr(self, "upg_anoint_lbl"):
+            self.upg_anoint_lbl.setText(t("dash.upg.anoint_lbl"))
+            an_edit = self.upg_anoint_combo.lineEdit()
+            if an_edit is not None:
+                an_edit.setPlaceholderText(t("dash.upg.anoint_ph"))
+            self.upg_anoint_paste_btn.setText(t("dash.upg.anoint_paste_btn"))
+            self.upg_anoint_paste_btn.setToolTip(t("dash.upg.anoint_paste_tip"))
+            self.upg_anoint_add_btn.setText(t("dash.upg.anoint_add_btn"))
+            self._refresh_anoint_bar_visibility()
         self.upg_quick_lbl.setText(t("dash.upg.quick_lbl"))
         self.upg_custom_empty_lbl.setText(t("dash.upg.custom_empty_hint"))
         self.upg_sort_combo.setToolTip(t("dash.upg.sort.tip"))
@@ -3932,6 +4014,102 @@ class DashboardWindow(QMainWindow):
             self.upg_mod_picker_combo.setEditText(cur_txt)
             self.upg_mod_picker_combo.blockSignals(False)
             self._upg_mod_completer_model.setStringList([e["display"] for e in entries[:45]])
+        self._refresh_anoint_bar_visibility()
+
+    def _refresh_anoint_bar_visibility(self) -> None:
+        if not hasattr(self, "upg_anoint_row_widget"):
+            return
+        cls = self._selected_custom_class()
+        show = cls in ("Amulets", "All Accessories", "")
+        self.upg_anoint_row_widget.setVisible(show)
+        if not show:
+            return
+        lang = get_language()
+        cur_txt = self.upg_anoint_combo.currentText()
+        hits = search_notables("", limit=60)
+        self._upg_anoint_by_display.clear()
+        items: list[str] = []
+        for nb in hits:
+            disp = format_notable_display(nb, lang)
+            self._upg_anoint_by_display[disp] = nb
+            items.append(disp)
+        self.upg_anoint_combo.blockSignals(True)
+        self.upg_anoint_combo.clear()
+        self.upg_anoint_combo.addItems(items)
+        self.upg_anoint_combo.setCurrentIndex(-1)
+        self.upg_anoint_combo.setEditText(cur_txt)
+        self.upg_anoint_combo.blockSignals(False)
+        self._upg_anoint_completer_model.setStringList(items)
+
+    def _on_anoint_text_edited(self, text: str) -> None:
+        lang = get_language()
+        hits = search_notables(text, limit=45)
+        self._upg_anoint_by_display.clear()
+        items: list[str] = []
+        for nb in hits:
+            disp = format_notable_display(nb, lang)
+            self._upg_anoint_by_display[disp] = nb
+            items.append(disp)
+        self._upg_anoint_completer_model.setStringList(items)
+        if text.strip() and items and self.upg_anoint_combo.isVisible():
+            self._upg_anoint_completer.complete()
+
+    def _add_anoint_notable(self, notable: NotablePassive) -> None:
+        lang = get_language()
+        disp = format_notable_display(notable, lang)
+        opt_id = int(notable.option_id)
+        for fw in self._custom_filter_widgets:
+            if fw.row.stat_id == ANOINTS_ENCHANT_STAT_ID and fw.row.option_id == opt_id:
+                fw.checkbox.setChecked(True)
+                self.set_upgrade_status(t("dash.upg.anoint_added", name=disp), kind="info")
+                return
+        note_txt = ""
+        if lang == "tr" and notable.tr_name and notable.tr_name.lower() != notable.name.lower():
+            note_txt = notable.tr_name
+        row = TradeFilterRow(
+            label=f"Allocates {notable.name}",
+            stat_id=ANOINTS_ENCHANT_STAT_ID,
+            enabled=True,
+            origin_tag="ENC",
+            tier_tag="ENC",
+            is_key_mod=True,
+            option_id=opt_id,
+            option_text=notable.name,
+            note=note_txt,
+        )
+        fw = self.add_custom_filter_row(row)
+        tip = format_notable_tooltip(notable, lang)
+        if tip:
+            fw.text_lbl.setToolTip(tip)
+        if hasattr(self, "upg_anoint_combo"):
+            self.upg_anoint_combo.setEditText("")
+        self.set_upgrade_status(t("dash.upg.anoint_added", name=disp), kind="info")
+
+    def _on_paste_anoint_clicked(self) -> None:
+        cb = QApplication.clipboard()
+        raw = cb.text() if cb is not None else ""
+        if not (raw or "").strip():
+            self.set_upgrade_status(t("dash.upg.anoint_empty_clip"), kind="warning")
+            return
+        nb = resolve_notable_from_text(raw)
+        if nb is None:
+            self.set_upgrade_status(t("dash.upg.anoint_not_found"), kind="warning")
+            return
+        self._add_anoint_notable(nb)
+
+    def _on_add_anoint_clicked(self) -> None:
+        raw = self.upg_anoint_combo.currentText().strip()
+        if not raw:
+            self.set_upgrade_status(t("dash.upg.anoint_not_found"), kind="warning")
+            return
+        nb = self._upg_anoint_by_display.get(raw) or resolve_notable_from_text(raw)
+        if nb is None:
+            hits = search_notables(raw, limit=1)
+            nb = hits[0] if hits else None
+        if nb is None:
+            self.set_upgrade_status(t("dash.upg.anoint_not_found"), kind="warning")
+            return
+        self._add_anoint_notable(nb)
 
     def _on_mod_picker_text_edited(self, text: str) -> None:
         tokens = [tok for tok in text.strip().lower().split() if tok]
@@ -3973,7 +4151,19 @@ class DashboardWindow(QMainWindow):
         rec = self._resolve_custom_entry(raw_txt)
         if rec is None:
             if raw_txt:
+                nb = resolve_notable_from_text(raw_txt)
+                if nb is not None:
+                    self._add_anoint_notable(nb)
+                    self.upg_mod_picker_combo.setEditText("")
+                    return
                 self.set_upgrade_status(t("dash.upg.custom_mod_not_found", text=raw_txt), kind="warning")
+            return
+        if rec.get("has_options"):
+            if hasattr(self, "upg_anoint_row_widget"):
+                if not self.upg_anoint_row_widget.isVisible():
+                    self.upg_anoint_row_widget.setVisible(True)
+                self.upg_anoint_combo.setFocus()
+            self.set_upgrade_status(t("dash.upg.anoint_ph"), kind="info")
             return
         lo = self.upg_mod_min_edit.value()
         hi = self.upg_mod_max_edit.value()
@@ -4097,6 +4287,14 @@ class DashboardWindow(QMainWindow):
             ]
         elif cls in ("Life Flasks", "Mana Flasks", "Charms", "Flasks"):
             specs = []
+        elif cls == "Amulets":
+            specs = [
+                (t("dash.upg.q_spirit"), WEIGHTED_SPIRIT_STAT_ID, "stat_id"),
+                (t("dash.upg.q_int"), "pseudo.pseudo_total_intelligence", "stat_id"),
+                (t("dash.upg.q_life"), "# to maximum Life", "ref"),
+                (t("dash.upg.q_ele_res"), "#% total Elemental Resistance", "ref"),
+                (t("dash.upg.q_es"), "# to maximum Energy Shield", "ref"),
+            ]
         elif cls == "Jewels":
             specs = [
                 (t("dash.upg.q_life"), "# to maximum Life", "ref"),
@@ -4159,21 +4357,29 @@ class DashboardWindow(QMainWindow):
         if chip.filter_kind:
             self._on_quick_chip_clicked(chip.filter_kind, "kind", chip.label())
         elif chip.stat_id:
+            if chip.stat_id.startswith("pseudo.") or chip.stat_id == WEIGHTED_SPIRIT_STAT_ID:
+                orig_tag = "PSD"
+            elif chip.stat_id.startswith("enchant."):
+                orig_tag = "ENC"
+            else:
+                orig_tag = "MOD"
             row = TradeFilterRow(
                 label=chip.label(),
                 enabled=True,
                 stat_id=chip.stat_id,
                 min_val=chip.min_val,
-                origin_tag="PSEUDO" if chip.stat_id.startswith("pseudo.") else "EXPLICIT",
+                origin_tag=orig_tag,
                 tier_tag=chip.group_tag,
                 is_key_mod=True,
             )
-            self._append_custom_filter_row(row)
+            self.add_custom_filter_row(row)
 
     def _on_quick_chip_clicked(self, target: str, mode: str, fallback_label: str) -> None:
         for fw in self._custom_filter_widgets:
-            if (mode == "kind" and fw.row.filter_kind == target) or (
-                mode == "ref" and fw.row.label.lower() == target.lower()
+            if (
+                (mode == "kind" and fw.row.filter_kind == target)
+                or (mode == "stat_id" and fw.row.stat_id == target)
+                or (mode == "ref" and fw.row.label.lower() == target.lower())
             ):
                 if fw.min_edit is not None:
                     fw.min_edit.setFocus()
@@ -4183,6 +4389,9 @@ class DashboardWindow(QMainWindow):
         matched_rec: dict[str, Any] | None = None
         for rec in self._custom_catalog_entries:
             if mode == "kind" and rec.get("filter_kind") == target:
+                matched_rec = rec
+                break
+            if mode == "stat_id" and rec.get("stat_id") == target:
                 matched_rec = rec
                 break
             if mode == "ref" and rec.get("ref", "").lower() == target.lower():
@@ -4260,6 +4469,7 @@ class DashboardWindow(QMainWindow):
     def _on_custom_class_changed(self, _idx: int = 0) -> None:
         self._sync_sort_combo(preserve_value=True)
         self._refresh_custom_mod_catalog()
+        self._refresh_anoint_bar_visibility()
         self._refresh_quick_chips()
         self._refresh_custom_name_suggestions()
         self._refresh_upgrade_summary_label()

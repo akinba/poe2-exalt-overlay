@@ -329,6 +329,14 @@ def _translate_stat_line(line: str, data: dict[str, Any]) -> str:
             tag_suffix = f" ({mapped_tag})"
             body = stripped[: m_tag.start()].strip()
 
+    # Translate localized amulet anoint lines (e.g., "Fırtına Yüklü dağıtır (efsun)") before numeric templates
+    if lang == "tr" and ("dağıtır" in lang_lower(body, lang) or lang_lower(body, lang).startswith("allocates ")):
+        from .notable_passives import resolve_notable_from_text
+
+        anoint_hit = resolve_notable_from_text(body)
+        if anoint_hit is not None:
+            return f"Allocates {anoint_hit.name}{tag_suffix}"
+
     # Extract numbers (keeping inline roll ranges like 74(68-79))
     values: list[str] = []
 

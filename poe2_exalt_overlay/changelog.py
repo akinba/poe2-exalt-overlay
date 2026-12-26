@@ -21,6 +21,52 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.52.0",
+        date="2026-12-26",
+        title={
+            "tr": "Kolye Spirit Arama Düzeltmesi & Pasif Ağaç Anoint (Allocates) Desteği",
+            "en": "Amulet Spirit Search Fix & Passive Tree Anoint (Allocates) Support",
+            "zh": "项链精魂搜索修复与天赋涂油 (Allocates) 支持",
+        },
+        features={
+            "tr": [
+                "Yükseltme Bul (Özel Mod Ara), Canlı Arama Stüdyosu ve Ctrl+D Fiyat Kontrolü'ne tam **Kolye Anoint (`Allocates #` / `enchant.stat_2954116742`)** desteği eklendi (960 çevrimdışı Notable pasif yetenek, EN/TR isim + efekt arama ve sıvı duygu tarifleri dahil).",
+                "**`📋 Pasif Yapıştır`** butonu eklendi: Oyun içi Pasif Ağacından Ctrl+C ile kopyaladığınız bir Notable nodunu (EN veya TR), anointed kolyeyi ya da PoB2 `Node ID` metnini tek tıkla kolye filtresine ekleyebilirsiniz.",
+                "Kolye ve ekipmanlar için `weighted:spirit_total` (**Toplam Spirit: Explicit + Implicit + Fractured + Desecrated + Enchant**) ağırlıklı araması ve özel **Kolyeler** hızlı çipleri (`+ Top. Ruh (Spirit)`, `+ Top. Zeka (Int)`) eklendi.",
+                "Türkçe istemciden kopyalanan anointed kolyeler (`... dağıtır (efsun)`) otomatik olarak `Allocates <Notable>` Trade2 filtresine dönüştürülür ve `ENC` mor rozetiyle gösterilir.",
+            ],
+            "en": [
+                "Added full **Amulet Anoint (`Allocates #` / `enchant.stat_2954116742`)** support across Upgrade Finder (Custom Search), Live Search Studio, and Ctrl+D Price Check — backed by an offline database of 960 Notable passives with EN/TR names, effects, and Liquid Emotion oils.",
+                "Added a **`📋 Paste Passive`** button that parses Ctrl+C copies directly from the in-game Passive Skill Tree (EN or TR), anointed amulet tooltips, or PoB2 `Node ID` text into an exact `value.option` Anoint filter.",
+                "Added synthetic `weighted:spirit_total` (**Total Spirit across Explicit + Implicit + Fractured + Desecrated + Enchant**) weighted-group querying plus dedicated **Amulets** quick chips (`+ Total Spirit`, `+ Total Intelligence`).",
+                "Turkish anointed amulets (`... dağıtır (efsun)`) now normalize directly to `Allocates <Notable>` and display with a distinct purple `ENC` badge without numeric spinboxes.",
+            ],
+            "zh": [
+                "在升级查找（自定义词缀）、实时监控工作室与 Ctrl+D 查价窗口中新增完整的 **项链涂油 (`Allocates #` / `enchant.stat_2954116742`)** 支持，内置 960 个核心天赋离线数据（支持 EN/TR 名称、效果搜索与涂油配方提示）。",
+                "新增 **`📋 粘贴天赋`** 按钮，可直接解析游戏内天赋树 Ctrl+C 文本（英文/土耳其文）、已涂油项链或 PoB2 `Node ID`，一键添加精确的 `value.option` 过滤条件。",
+                "新增 `weighted:spirit_total`（汇总 Explicit + Implicit + Fractured + Desecrated + Enchant 精魂）加权查询及专属 **项链** 快捷按钮（`+ 总精魂 (Spirit)`、`+ 总智慧 (Int)`）。",
+                "土耳其语客户端的涂油词缀（`... dağıtır (efsun)`）现可自动标准化为 `Allocates <Notable>`，并以紫色 `ENC` 徽章显示。",
+            ],
+        },
+        fixes={
+            "tr": [
+                "Nadir Kolyeler'de `# to Spirit` + `# to Intelligence` aramasının 0 sonuç döndürmesine yol açan stat ID çakışması giderildi (`explicit.stat_2704225257` yerine gerçek ekipman stat ID'si `explicit.stat_3981240776` seçilir). Aynı sınıf-farkındalıklı çakışma çözümü `Wands`, `Staves`, `Foci`, `Sceptres`, `Shields` ve `Belts` (`Charm Slot`) için de uygulandı.",
+                "`_VERIFIED_CHIPS['spirit']` ve `['intelligence']` ID'leri düzeltildi (`explicit.stat_3981240776` ve `pseudo.pseudo_total_intelligence`).",
+                "Yükseltme Bul'da akıllı çipe tıklandığında oluşan çökme (`_append_custom_filter_row` → `add_custom_filter_row`) giderildi ve bütçe sınırsızken `best_in_budget` / metrik sıralamalarının `price: asc` kullanması sağlandı.",
+            ],
+            "en": [
+                "Fixed the `# to Spirit` stat ID collision that caused Rare Amulet searches to return 0 results (`explicit.stat_2704225257` → equipment Spirit `explicit.stat_3981240776`). Applied the same class-aware tie-breaking to `Wands`, `Staves`, `Foci`, `Sceptres`, `Shields`, and `Belts` (`Charm Slot`).",
+                "Corrected `_VERIFIED_CHIPS['spirit']` (`explicit.stat_3981240776`) and `_VERIFIED_CHIPS['intelligence']` (`pseudo.pseudo_total_intelligence`).",
+                "Fixed a crash when clicking smart upgrade chips (`_append_custom_filter_row` → `add_custom_filter_row`) and made `best_in_budget`/metric sorts fall back to `price: asc` when budget is unlimited.",
+            ],
+            "zh": [
+                "修复了导致稀有项链 `# to Spirit` + `# to Intelligence` 搜索返回 0 结果的词缀 ID 冲突（`explicit.stat_2704225257` → 装备精魂 `explicit.stat_3981240776`），并为法杖、长杖、法器、权杖、盾牌及腰带（护符槽）应用了相同的按装备类别消歧规则。",
+                "修正了 `_VERIFIED_CHIPS['spirit']` 与 `['intelligence']` 对应的 stat ID。",
+                "修复了点击智能升级快捷按钮时的崩溃问题，并在无预算上限时将 `best_in_budget` / 指标排序回退为 `price: asc`。",
+            ],
+        },
+    ),
+    ChangelogEntry(
         version="1.51.0",
         date="2026-12-26",
         title={

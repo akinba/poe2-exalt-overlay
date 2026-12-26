@@ -578,6 +578,11 @@ class UpgradeFinder:
                 rows.append(row)
                 continue
 
+            if row.option_id is not None:
+                row.enabled = False
+                rows.append(row)
+                continue
+
             # Takılar / Büyücü silahlarında önemli modları koru (direnç ve life pseudo ile kapsanıyorsa açma)
             if not is_armour and row.is_key_mod and row.stat_id and not re.search(r"to (Fire|Cold|Lightning) Resistance|to maximum Life", row.label, re.I):
                 if row.value and ("skill" in tmpl_low or "spirit" in tmpl_low):
@@ -645,8 +650,9 @@ class UpgradeFinder:
     }
 
     @staticmethod
-    def _resolve_sort_order(sort_mode: str, target_class: str) -> dict[str, str]:
+    def _resolve_sort_order(sort_mode: str, target_class: str, *, max_budget: float | None = None) -> dict[str, str]:
         """Map UI sort_mode to a guaranteed-valid PoE 2 Trade2 API sort object."""
+        is_unlimited = max_budget is not None and max_budget <= 0
         direct_map: dict[str, dict[str, str]] = {
             "price_asc": {"price": "asc"},
             "cheapest_upgrade": {"price": "asc"},
@@ -654,7 +660,7 @@ class UpgradeFinder:
             "ilvl_desc": {"price": "asc"},
             "req_lvl_asc": {"price": "asc"},
             "price_desc": {"price": "desc"},
-            "best_in_budget": {"price": "desc"},
+            "best_in_budget": {"price": "asc" if is_unlimited else "desc"},
             "power_desc": {"price": "desc"},
             "newest": {"indexed": "desc"},
             "dps_desc": {"dps": "desc"},
@@ -669,7 +675,7 @@ class UpgradeFinder:
             return dict(direct_map[sort_mode])
         # Metric sorts (life/res/def/ar/ev/es/move/spirit/aps/crit/spell/etc.):
         # pull the highest-value items inside the user's budget first, then rank locally.
-        return {"price": "desc"}
+        return {"price": "asc" if is_unlimited else "desc"}
 
     @classmethod
     def _sort_candidates(
@@ -747,7 +753,7 @@ class UpgradeFinder:
     ) -> dict[str, Any]:
         price_cur = None if options.budget_currency == "exalted_eq" else options.budget_currency
         target_cls = options.item_class_override or item.item_class
-        sort_order = self._resolve_sort_order(options.sort_mode, target_cls)
+        sort_order = self._resolve_sort_order(options.sort_mode, target_cls, max_budget=options.max_budget)
         target_item = item
         if options.item_class_override and options.item_class_override != item.item_class:
             target_item = replace(item, item_class=options.item_class_override)
@@ -775,7 +781,7 @@ class UpgradeFinder:
         """Seçilen slot/sınıf ve özel affix/suffix filtreleriyle Trade2 sorgu JSON'u oluşturur."""
         price_cur = None if options.budget_currency == "exalted_eq" else options.budget_currency
         target_cls = options.item_class_override or item_class or "All Weapons"
-        sort_order = self._resolve_sort_order(options.sort_mode, target_cls)
+        sort_order = self._resolve_sort_order(options.sort_mode, target_cls, max_budget=options.max_budget)
         placeholder = ParsedItem(
             raw_text="",
             item_class=target_cls,
