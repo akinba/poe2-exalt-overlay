@@ -1424,7 +1424,7 @@ def parse_trade_api_item(
         unidentified=(item_obj.get("identified") is False),
         mirrored=bool(item_obj.get("duplicated", False)),
         sanctified=bool(item_obj.get("sanctified", False)),
-        unrevealed_desecrated=bool(item_obj.get("desecrated") and not item_obj.get("desecratedMods")),
+        unrevealed_desecrated=False,
         stack_size=int(item_obj.get("stackSize") or 1),
         max_stack=int(item_obj.get("maxStackSize") or 1),
         rune_sockets=len(item_obj.get("sockets") or []),
@@ -1701,7 +1701,68 @@ def parse_trade_api_item(
         "explicit": ModOrigin.EXPLICIT,
         "desecrated": ModOrigin.DESECRATED,
         "crafted": ModOrigin.CRAFTED,
+        "mutated": ModOrigin.EXPLICIT,
     }
+
+    _BOOL_TAG_KEYS: tuple[str, ...] = (
+        "desecrated",
+        "fractured",
+        "crafted",
+        "mutated",
+        "veiled",
+        "unrevealed",
+        "implicit",
+        "enchant",
+        "rune",
+    )
+    _BUCKET_PRIORITY: tuple[str, ...] = (
+        "desecrated",
+        "fractured",
+        "crafted",
+        "mutated",
+        "enchant",
+        "rune",
+        "implicit",
+        "explicit",
+    )
+
+    def _collect_mod_tags(obj: dict, out: set[str]) -> None:
+        raw_flags = obj.get("flags")
+        if isinstance(raw_flags, dict):
+            for k, v in raw_flags.items():
+                if v and isinstance(k, str):
+                    tk = k.strip().lower()
+                    if tk:
+                        out.add(tk)
+        elif isinstance(raw_flags, (list, tuple, set)):
+            for elem in raw_flags:
+                if isinstance(elem, str):
+                    tk = elem.strip().lower()
+                    if tk:
+                        out.add(tk)
+        for bk in _BOOL_TAG_KEYS:
+            if obj.get(bk):
+                out.add(bk)
+        for sk in ("category", "domain", "type"):
+            sv = obj.get(sk)
+            if isinstance(sv, str):
+                tk = sv.strip().lower()
+                if tk:
+                    out.add(tk)
+
+    def _detect_entry_mod_meta(entry_dict: dict) -> tuple[str | None, bool]:
+        tags: set[str] = set()
+        _collect_mod_tags(entry_dict, tags)
+        inner_mods = entry_dict.get("mods")
+        if isinstance(inner_mods, list) and inner_mods and isinstance(inner_mods[0], dict):
+            _collect_mod_tags(inner_mods[0], tags)
+        is_unrevealed = bool(tags & {"veiled", "unrevealed"})
+        cat_bucket: str | None = None
+        for prio in _BUCKET_PRIORITY:
+            if prio in tags:
+                cat_bucket = prio
+                break
+        return cat_bucket, is_unrevealed
 
     def _extract_tier_info(
         bucket: str,
@@ -1711,25 +1772,38 @@ def parse_trade_api_item(
         alt_idx: int | None = None,
     ) -> tuple[int | None, str | None, str | None]:
         meta: dict | None = None
-        candidates: list[tuple[str | None, int | None]] = []
-        if alt_bucket and alt_bucket != bucket:
-            candidates.append((alt_bucket, alt_idx))
-        candidates.append((bucket, raw_idx))
-        for b_name, b_idx in candidates:
-            if not b_name or b_idx is None:
-                continue
-            h_list = ext_hashes_map.get(b_name)
-            m_list = ext_mods_map.get(b_name)
-            if isinstance(h_list, list) and isinstance(m_list, list) and 0 <= b_idx < len(h_list):
-                pair = h_list[b_idx]
-                if isinstance(pair, (list, tuple)) and len(pair) >= 2 and isinstance(pair[1], list) and pair[1]:
-                    m_idx = pair[1][0]
-                    if isinstance(m_idx, int) and 0 <= m_idx < len(m_list) and isinstance(m_list[m_idx], dict):
-                        meta = m_list[m_idx]
-                        break
-            if meta is None and not h_list and isinstance(m_list, list) and 0 <= b_idx < len(m_list) and isinstance(m_list[b_idx], dict):
-                meta = m_list[b_idx]
-                break
+        if isinstance(entry_dict, dict):
+            if str(entry_dict.get("tier") or "").strip():
+                meta = entry_dict
+            else:
+                inner_mods = entry_dict.get("mods")
+                if (
+                    isinstance(inner_mods, list)
+                    and inner_mods
+                    and isinstance(inner_mods[0], dict)
+                    and str(inner_mods[0].get("tier") or "").strip()
+                ):
+                    meta = inner_mods[0]
+        if meta is None:
+            candidates: list[tuple[str | None, int | None]] = []
+            if alt_bucket and alt_bucket != bucket:
+                candidates.append((alt_bucket, alt_idx))
+            candidates.append((bucket, raw_idx))
+            for b_name, b_idx in candidates:
+                if not b_name or b_idx is None:
+                    continue
+                h_list = ext_hashes_map.get(b_name)
+                m_list = ext_mods_map.get(b_name)
+                if isinstance(h_list, list) and isinstance(m_list, list) and 0 <= b_idx < len(h_list):
+                    pair = h_list[b_idx]
+                    if isinstance(pair, (list, tuple)) and len(pair) >= 2 and isinstance(pair[1], list) and pair[1]:
+                        m_idx = pair[1][0]
+                        if isinstance(m_idx, int) and 0 <= m_idx < len(m_list) and isinstance(m_list[m_idx], dict):
+                            meta = m_list[m_idx]
+                            break
+                if meta is None and not h_list and isinstance(m_list, list) and 0 <= b_idx < len(m_list) and isinstance(m_list[b_idx], dict):
+                    meta = m_list[b_idx]
+                    break
         if meta is not None:
             src = meta
         elif isinstance(entry_dict, dict):
@@ -1770,6 +1844,13 @@ def parse_trade_api_item(
         ("explicitMods", "explicit", ModOrigin.EXPLICIT),
         ("desecratedMods", "desecrated", ModOrigin.DESECRATED),
         ("craftedMods", "crafted", ModOrigin.CRAFTED),
+        ("mutatedMods", "mutated", ModOrigin.EXPLICIT),
+    )
+    has_explicit_unrevealed = bool(
+        item_obj.get("veiled")
+        or (isinstance(item_obj.get("veiledMods"), list) and len(item_obj["veiledMods"]) > 0)
+        or (isinstance(ext_mods_map.get("veiled"), list) and len(ext_mods_map["veiled"]) > 0)
+        or (isinstance(ext_hashes_map.get("veiled"), list) and len(ext_hashes_map["veiled"]) > 0)
     )
     raw_mod_lines: list[str] = []
     alt_counters: dict[str, int] = {}
@@ -1786,18 +1867,31 @@ def parse_trade_api_item(
             elif isinstance(entry, dict):
                 entry_dict = entry
                 txt = clean_trade_markup(str(entry.get("description") or entry.get("text") or ""))
-                raw_cat = str(entry.get("category") or "").strip().lower()
-                if raw_cat in category_origin_map:
-                    cat_bucket = raw_cat
+                cat_bucket, entry_is_unrevealed = _detect_entry_mod_meta(entry_dict)
+                if entry_is_unrevealed:
+                    has_explicit_unrevealed = True
+                    continue
+                if cat_bucket and cat_bucket in category_origin_map:
                     alt_idx = alt_counters.get(cat_bucket, 0)
                     alt_counters[cat_bucket] = alt_idx + 1
             else:
                 continue
             if not txt:
                 continue
-            txt_low = txt.lower()
-            if "unrevealed" in txt_low or "well of souls" in txt_low or "reveal the desecrated" in txt_low:
-                item.unrevealed_desecrated = True
+            txt_low = txt.strip().lower()
+            if (
+                "unrevealed" in txt_low
+                or "well of souls" in txt_low
+                or "reveal the desecrated" in txt_low
+                or txt_low in (
+                    "desecrated modifier",
+                    "desecrated prefix",
+                    "desecrated suffix",
+                    "veiled prefix",
+                    "veiled suffix",
+                )
+            ):
+                has_explicit_unrevealed = True
                 continue
             stripped, detected_origin = _detect_origin(txt, None)
             if cat_bucket and cat_bucket in category_origin_map:
@@ -1809,7 +1903,7 @@ def parse_trade_api_item(
             clean_text, r_min, r_max = _strip_roll_ranges(stripped)
             if not any(ch.isalnum() for ch in clean_text):
                 if final_origin == ModOrigin.DESECRATED:
-                    item.unrevealed_desecrated = True
+                    has_explicit_unrevealed = True
                 continue
             values = [float(v) for v in _SCALAR_VAL_RE.findall(clean_text)]
             tier_num, affix_type, mod_name = _extract_tier_info(
@@ -1833,6 +1927,42 @@ def parse_trade_api_item(
                 )
             )
             raw_mod_lines.append(clean_text)
+
+    has_revealed_desecrated = any(m.origin == ModOrigin.DESECRATED for m in item.mods)
+    ext_desec_mods = ext_mods_map.get("desecrated")
+    ext_desec_hashes = ext_hashes_map.get("desecrated")
+    has_extended_revealed_desecrated = bool(
+        (isinstance(ext_desec_hashes, list) and len(ext_desec_hashes) > 0)
+        or (
+            isinstance(ext_desec_mods, list)
+            and any(
+                isinstance(em, dict)
+                and str(em.get("name") or "").strip().lower() not in ("veiled", "unrevealed")
+                for em in ext_desec_mods
+            )
+        )
+    )
+    main_affix_count = sum(
+        1
+        for m in item.mods
+        if m.origin in (ModOrigin.FRACTURED, ModOrigin.EXPLICIT, ModOrigin.DESECRATED, ModOrigin.CRAFTED)
+        and not m.clean_text.strip().lower().startswith("grants skill:")
+    )
+    affix_slots_full = (
+        (item.rarity == "Rare" and main_affix_count >= 6)
+        or (item.rarity == "Magic" and main_affix_count >= 2)
+    )
+    if has_explicit_unrevealed:
+        item.unrevealed_desecrated = True
+    elif (
+        bool(item_obj.get("desecrated"))
+        and not has_revealed_desecrated
+        and not has_extended_revealed_desecrated
+        and not affix_slots_full
+    ):
+        item.unrevealed_desecrated = True
+    else:
+        item.unrevealed_desecrated = False
 
     existing_clean = {m.clean_text.lower() for m in item.mods}
     for g_entry in item_obj.get("grantedSkills") or []:

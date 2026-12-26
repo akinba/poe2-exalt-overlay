@@ -21,6 +21,32 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.55.2",
+        date="2026-12-26",
+        title={
+            "tr": "PoE 2 1.0 Desecrated/Fractured Mod Tanıma ve Açılmamış Mod Düzeltmesi",
+            "en": "PoE 2 1.0 Desecrated/Fractured Mod Detection & Unrevealed Fix",
+            "zh": "PoE 2 1.0 亵渎/分裂词缀识别与未揭晓误报修复",
+        },
+        fixes={
+            "tr": [
+                "**Yanlış \"Açılmamış Desecrated Modifier\" Uyarısı Düzeltildi**: PoE 2 1.0 Trade2 API'de açılmış `desecrated`, `fractured`, `crafted` ve `mutated` modlar `explicitMods` içinde `flags` / `domain` nesneleriyle döndüğünden artık doğru şekilde sınıflandırılır (`[DESEC]` yeşil, `Fractured` altın) ve tüm modları açılmış eşyalar yanlışlıkla *\"Well of Souls bekliyor\"* olarak işaretlenmez.",
+                "`veiledMods`, `veiled: true` ve tekil `Unrevealed`/`Desecrated Prefix/Suffix` satırları doğru şekilde tespit edilmeye devam eder; *The Unborn Lich* gibi eşsiz eşyalardaki `\"Desecrated Modifier magnitudes\"` modları korunur.",
+                "`mutatedMods` dizisi ve doğrudan `entry[\"mods\"][0][\"tier\"]` tier bilgisi eklendi.",
+            ],
+            "en": [
+                "**Fixed False \"Unrevealed Desecrated Modifier\" Banner**: PoE 2 1.0 Trade2 API returns revealed `desecrated`, `fractured`, `crafted`, and `mutated` mods inside `explicitMods` with `flags`/`domain` metadata; `parse_trade_api_item` now classifies them properly (green `[DESEC]`, gold `Fractured`) and no longer marks revealed items as awaiting the Well of Souls.",
+                "Continued detecting truly unrevealed items via `veiledMods`, `veiled: true`, and exact placeholder lines (`Desecrated Prefix/Suffix`, `Veiled Prefix/Suffix`) without misclassifying Unique mods like `\"Desecrated Modifier magnitudes\"`.",
+                "Added `mutatedMods` support and direct `entry[\"mods\"][0][\"tier\"]` tier extraction.",
+            ],
+            "zh": [
+                "**修复误报“未揭晓亵渎词缀”提示**：PoE 2 1.0 Trade2 API 将已揭晓的 `desecrated`、`fractured`、`crafted` 与 `mutated` 词缀放在 `explicitMods` 中并通过 `flags`/`domain` 标注；现已正确分类（绿色 `[DESEC]`、金色 `Fractured`），不再把已揭晓物品误标为等待灵魂之井。",
+                "继续通过 `veiledMods`、`veiled: true` 与精确占位文本识别真正未揭晓的词缀，且不会误伤暗金词缀 `\"Desecrated Modifier magnitudes\"`。",
+                "新增 `mutatedMods` 数组支持以及直接从 `entry[\"mods\"][0][\"tier\"]` 读取阶数。",
+            ],
+        },
+    ),
+    ChangelogEntry(
         version="1.55.1",
         date="2026-12-26",
         title={

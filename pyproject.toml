@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "poe2-exalt-overlay"
-version = "1.55.1"
+version = "1.55.2"
 description = "Path of Exile 2 oyun içi Exalted Orb odaklı fiyat sorgulama overlay ve piyasa aracı"
 readme = "README.md"
 requires-python = ">=3.11"

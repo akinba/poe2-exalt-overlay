@@ -2473,4 +2473,95 @@ def test_faz3_integration_and_rich_dock_hud(tmp_path: Path) -> None:
         set_language("tr")
 
 
+def test_item_preview_popup_poe2_1_0_revealed_desecrated() -> None:
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QLabel
 
+    from poe2_exalt_overlay.i18n import set_language, t
+    from poe2_exalt_overlay.models import TradeListing
+    from poe2_exalt_overlay.ui.item_preview_popup import ItemPreviewPopup
+
+    app = QApplication.instance() or QApplication([])
+    set_language("tr")
+    parsed = parse_trade_api_item(
+        {
+            "name": "Pain Barb",
+            "typeLine": "Twilight Longsword",
+            "frameType": 2,
+            "ilvl": 55,
+            "desecrated": True,
+            "explicitMods": [
+                {
+                    "description": "Generate 1 Glory when you kill an enemy",
+                    "flags": {"fractured": True},
+                    "domain": "fractured",
+                },
+                {"description": "95% increased Physical Damage"},
+                {"description": "Adds 13 to 17 Cold Damage"},
+                {"description": "Leeches 8.25% of Physical Damage as Life"},
+                {"description": "+2 to Level of all Melee Skills"},
+                {
+                    "description": "Adds 5 to 136 Lightning Damage",
+                    "flags": {"desecrated": True},
+                    "domain": "desecrated",
+                },
+            ],
+            "extended": {
+                "mods": {
+                    "explicit": [
+                        {"name": "of Glory", "tier": "S2"},
+                        {"name": "Cruel", "tier": "P5"},
+                        {"name": "Frosted", "tier": "P8"},
+                        {"name": "of the Leech", "tier": "S2"},
+                        {"name": "of Combat", "tier": "S4"},
+                        {"name": "Crackling", "tier": "P4"},
+                    ],
+                },
+                "hashes": {
+                    "explicit": [
+                        ["explicit.stat_glory", [0]],
+                        ["explicit.stat_phys", [1]],
+                        ["explicit.stat_cold", [2]],
+                        ["explicit.stat_leech", [3]],
+                        ["explicit.stat_melee", [4]],
+                        ["explicit.stat_light", [5]],
+                    ],
+                },
+            },
+        }
+    )
+    listing = TradeListing(
+        listing_id="lst_pain_barb",
+        seller="MindZnype#9509",
+        indexed="2026-12-26T12:00:00Z",
+        age_text="50m",
+        original_amount=10,
+        original_currency="exalted",
+        exalted_value=10.0,
+        divine_value=0.05,
+        sale_type="securable",
+        gold_fee=28295,
+        item_name="Pain Barb (Twilight Longsword)",
+        item_level=55,
+        seller_url="https://www.pathofexile.com/trade2/search/poe2/Conquerors/q1",
+        parsed_item=parsed,
+    )
+    popup = ItemPreviewPopup()
+    popup.setStyleSheet(DARK_QSS)
+    try:
+        popup.show_for_listing(listing, QRect(120, 120, 580, 32))
+        app.processEvents()
+        labels = popup.findChildren(QLabel)
+        desec_lbls = [lbl for lbl in labels if "[DESEC] Adds 5 to 136 Lightning Damage" in lbl.text()]
+        assert len(desec_lbls) == 1
+        assert "#5CE09A" in desec_lbls[0].styleSheet()
+
+        glory_lbls = [lbl for lbl in labels if "Generate 1 Glory when you kill an enemy" in lbl.text()]
+        assert len(glory_lbls) == 1
+        assert "#A8935B" in glory_lbls[0].styleSheet()
+
+        all_txt = " ".join(lbl.text() for lbl in labels)
+        assert t("dash.craft.unrev_row") not in all_txt
+        assert "Açılmamış Desecrated Modifier" not in all_txt
+    finally:
+        popup.close()
