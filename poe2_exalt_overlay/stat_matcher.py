@@ -33,6 +33,7 @@ from .notable_passives import (
     resolve_notable_from_text,
 )
 from .passive_tree_map import reset_passive_tree_map_cache
+from .socketables import reset_socketables_cache
 
 WEIGHTED_SPIRIT_STAT_ID = "weighted:spirit_total"
 _EQUIPMENT_SPIRIT_ORIGINS = ("explicit", "implicit", "fractured", "desecrated", "enchant")
@@ -534,6 +535,7 @@ class StatMatcher:
         """Sıcak veri paketi güncellemesi veya geri dönüşü sonrası katalogları temizleyip yeniden yükler."""
         reset_notable_passives_cache()
         reset_passive_tree_map_cache()
+        reset_socketables_cache()
         with self._lock:
             self._index = {}
             self._catalog_entries = []

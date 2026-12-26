@@ -318,6 +318,7 @@ class PoE2OverlayController(QObject):
         self.dashboard.set_stat_catalog_provider(self.matcher)
         self.dashboard.set_data_pack_version(self.data_updater.local_data_version())
         self.dashboard.build_tab.set_profile(self._build_profile, emit_signal=False)
+        self.dashboard.set_craft_build_profile(self._build_profile)
         self.dashboard.filter_tab.set_preset_key(self.config.active_build_preset)
         self.cheatsheet = CheatSheetOverlay()
         self._last_market_quotes: list[EconomyQuote] = []
@@ -745,13 +746,21 @@ class PoE2OverlayController(QObject):
         self.config.active_build_preset = key
         self.config.save()
         self._build_profile.preset_key = key
+        preset = BUILD_PRESETS.get(key)
+        if preset is not None and key != "custom" and not self._build_profile.has_dna():
+            self._build_profile.damage_types = list(preset.damage_types)
+            self._build_profile.playstyle_tags = list(preset.playstyle_tags)
+            self._build_profile.defence_layers = list(preset.defence_layers)
+            self.dashboard.build_tab.set_profile(self._build_profile, emit_signal=False)
         save_build_profile(self._build_profile)
         self.overlay.set_build_profile(self._build_profile)
+        self.dashboard.set_craft_build_profile(self._build_profile)
         self.dashboard.filter_tab.set_preset_key(key)
-        preset = BUILD_PRESETS.get(key)
         if preset is not None and preset.regex_chips:
             self.dashboard.regex_tab.set_selected_keys(list(preset.regex_chips))
         self._push_session_ui()
+        if self._current_craft_item is not None and self.dashboard.current_craft_direction_mode() == "build":
+            self._recompute_craft_plan(self._current_craft_item, *self.dashboard.current_craft_options())
 
     def _on_build_sync_equipped(self) -> None:
         gear = self.gear_store.load_all()
@@ -760,7 +769,10 @@ class PoE2OverlayController(QObject):
         save_build_profile(self._build_profile)
         self.dashboard.build_tab.set_profile(self._build_profile, emit_signal=False)
         self.overlay.set_build_profile(self._build_profile)
+        self.dashboard.set_craft_build_profile(self._build_profile)
         self._push_session_ui()
+        if self._current_craft_item is not None and self.dashboard.current_craft_direction_mode() == "build":
+            self._recompute_craft_plan(self._current_craft_item, *self.dashboard.current_craft_options())
 
     def _on_build_profile_changed(self, profile: object) -> None:
         if not isinstance(profile, BuildProfile):
@@ -771,8 +783,11 @@ class PoE2OverlayController(QObject):
             self.config.save()
         save_build_profile(profile)
         self.overlay.set_build_profile(profile)
+        self.dashboard.set_craft_build_profile(profile)
         self.dashboard.filter_tab.set_preset_key(profile.preset_key)
         self._push_session_ui()
+        if self._current_craft_item is not None and self.dashboard.current_craft_direction_mode() == "build":
+            self._recompute_craft_plan(self._current_craft_item, *self.dashboard.current_craft_options())
 
     def _open_cheatsheet(self, section: str = "", query: str = "") -> None:
         self.cheatsheet.open_section(section, query)
@@ -2394,6 +2409,8 @@ class PoE2OverlayController(QObject):
     ) -> None:
         self._current_craft_item = item
         league_hint = self._shop_league
+        direction_mode = self.dashboard.current_craft_direction_mode()
+        build_profile = self._build_profile
 
         def _task() -> CraftPlanResult:
             league = league_hint or self.economy.resolve_league(self.config.league)
@@ -2412,6 +2429,8 @@ class PoE2OverlayController(QObject):
                 goal=goal,
                 quotes=quotes if quotes is not None else [],
                 rates=rates,
+                build_profile=build_profile,
+                direction_mode=direction_mode,
             )
 
         def _done(plan: CraftPlanResult) -> None:

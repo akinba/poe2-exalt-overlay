@@ -21,6 +21,52 @@ class ChangelogEntry:
 
 CHANGELOG_ENTRIES: tuple[ChangelogEntry, ...] = (
     ChangelogEntry(
+        version="1.55.0",
+        date="2026-12-26",
+        title={
+            "tr": "Build DNA, Çift Modlu Craft ve Soketlenebilir Simülatörü (Runes / Soul Cores / Idols / Abyssal Eyes)",
+            "en": "Build DNA, Dual-Mode Craft & Socketables Simulator (Runes / Soul Cores / Idols / Abyssal Eyes)",
+            "zh": "流派 DNA、双模式做装与镶嵌模拟器（符文 / 灵魂核心 / 神像 / 深渊之眼）",
+        },
+        features={
+            "tr": [
+                "**Build DNA (Craft & Soket Yönü)**: Build sekmesine Hasar Tipi (`Fiziksel`, `Ateş`, `Soğuk`, `Yıldırım`, `Kaos`), Oyun Stili (`Hit`, `Crit`, `Bleed`, `Ignite`, `Poison`, `Freeze`, `Shock`, `Spell`, `Minion`, `Totem`, `Shaman Bonded`) ve Savunma Katmanı (`Life`, `Armour`, `Evasion`, `ES`) çoklu seçim kartı eklendi. Önayarlar, donanım senkronizasyonu ve PoB2 XML içe aktarımı DNA'yı otomatik doldurur.",
+                "**Çift Modlu Craft Danışmanı**: Craft sekmesinin üst çubuğuna **`🛡 Benim Buildim`** (varsayılan) ve **`🎯 Eşya Hedefi`** geçişi eklendi. Aktif DNA çipi Build sekmesine tek tıkla gider; uyumsuz eşyalarda tek tıkla `Eşya Hedefine Geç` uyarısı çıkar.",
+                "**Soketler & Simülatör (319 Çevrimdışı Öğe)**: Tüm PoE 2 `Rune`, `Soul Core`, `Idol` ve `Abyssal Eye` verileri `socketables.json` (181 KB) ile paketlendi; `Idols` canlı fiyat kategorilerine alındı ve göreli ikon URL'leri normalize edildi. İnteraktif simülatör slot 1–3, `+1 Vaal Soket`, `Q20 Varsay`, `Shaman Bonded`, canlı Δ DPS/Def, Ex/Div toplam maliyet ve `Limit: 1` / `AncientAugment` / `Socket-bound` / `Req Lv` / `Corrupted` uyarılarını gösterir.",
+                "**Genişletilmiş Craft Önerileri & Faction Omenleri**: Catalyst'ler (`Tul's`, `Esh's`, `Chayula's`), Essence'ler (`Flames`, `Ice`, `Electricity`) ve elementel Rune'lar Build DNA hedeflerine bağlandı. Craft planına bütçe çift sayımı yapmayan en iyi 2 `Soul Core` / `Idol` / `Abyssal Eye` alternatifi eklendi.",
+            ],
+            "en": [
+                "**Build DNA (Craft & Socket Direction)**: Added a multi-select Build DNA card on the Build tab covering Damage Types, Playstyle Tags (incl. `Shaman Bonded`), and Defence Layers. Starter presets, equipped-gear sync, and PoB2 XML import populate DNA automatically while preserving manual edits.",
+                "**Dual-Mode Craft Advisor**: Added a **`🛡 My Build`** (default) / **`🎯 Item Goal`** toggle and clickable DNA pill to the Craft tab, plus a mismatch warning banner with one-click switching to Item Goal for flipping, selling, or alt items.",
+                "**Sockets & Simulator (319 Offline Items)**: Bundled all PoE 2 `Runes`, `Soul Cores`, `Idols`, and `Abyssal Eyes` in `socketables.json` (181 KB), promoted `Idols` to core live exchange categories, and normalized relative icon URLs. The interactive simulator supports slots 1–3, `+1 Vaal Socket`, `Assume Q20`, `Shaman Bonded`, exact Δ DPS/Defence, Ex/Div totals, and `Limit: 1` / `AncientAugment` / `Socket-bound` / `Req Lv` / `Corrupted` warnings.",
+                "**Expanded Build-Aware Craft Plan & Faction Omens**: Expanded Catalysts (`Tul's`, `Esh's`, `Chayula's`), Essences (`Flames`, `Ice`, `Electricity`), and elemental Runes, and added top-2 `socket_alt` recommendations without double-counting `safe_total_ex`.",
+            ],
+            "zh": [
+                "**流派 DNA（做装与镶嵌方向）**：在 Build 标签页新增伤害类型、流派标签（含 `Shaman Bonded`）和防御层多选卡片；预设、装备同步和 PoB2 XML 导入可自动识别并保留手动选择。",
+                "**双模式做装顾问**：在做装标签页新增 **`🛡 我的流派`**（默认） / **`🎯 物品目标`** 切换与可点击 DNA 摘要徽章，并在物品与流派明显不匹配时提供一键切换提示。",
+                "**镶嵌与模拟器（319 件离线数据）**：打包全部 PoE 2 `Rune`、`Soul Core`、`Idol` 与 `Abyssal Eye`（`socketables.json`，181 KB），将 `Idols` 移入核心实时物价分类并标准化图标 URL。支持 1–3 槽位模拟、`+1 瓦尔插槽`、`按 Q20 计算`、`Shaman Bonded`、实时 Δ DPS/防御、Ex/Div 造价及 `Limit: 1` / `AncientAugment` / `Socket-bound` / 等级 / 腐化警告。",
+                "**扩展做装催化剂、精华与阵营预兆**：新增 `Tul's`、`Esh's`、`Chayula's` 催化剂、`Flames`/`Ice`/`Electricity` 精华与元素符文映射，并在不重复计入基础预算的前提下展示前 2 个镶嵌备选方案。",
+            ],
+        },
+        fixes={
+            "tr": [
+                "**Abyss Faction Omen iLvl 65+ Kapısı ve Zamanlama Uyarısı**: `Omen of the Liege`, `Omen of the Sovereign` ve `Omen of the Blackblooded` artık `iLvl < 65` eşyalarda önerilmez ve tüm önerilere \"Well of Souls açılışında değil, kemiği uygulamadan ÖNCE sağ tıkla aktif edin\" uyarısı eklendi.",
+                "Dolu soketlerde (`2/2`) bile yeni Rune/Core üzerine yazma seçeneğinin gizlenmemesi sağlandı ve `effective_sockets` ile 3 soketli eşyalar desteklendi.",
+                "Hot-data klasöründen `PermissionError` alındığında `socketables.py` paketli `socketables.json` dosyasına güvenli şekilde geri döner.",
+            ],
+            "en": [
+                "**Abyss Faction Omen iLvl 65+ Gate & Timing Warning**: `Omen of the Liege`, `Omen of the Sovereign`, and `Omen of the Blackblooded` are now suppressed on items below `iLvl 65` (with an explanatory note on the bone step) and carry a warning to activate BEFORE applying the bone, not at the Well of Souls reveal.",
+                "Fixed Craft Advisor hiding socketable options when sockets are already filled (`2/2`) and used `effective_sockets` to support 3-socket exceptional / Vaal-socketed items.",
+                "Hardened `socketables.py` `_bundled_data_path()` against `PermissionError` so bundled `socketables.json` loads reliably when hot-data is unreadable.",
+            ],
+            "zh": [
+                "**深渊阵营预兆物等 65+ 限制与时机提示**：低于 `iLvl 65` 的物品不再推荐 `Omen of the Liege / Sovereign / Blackblooded`（并在骨头步骤中提示原因），所有阵营预兆均附带“请在使用骨头前右键激活，灵魂之井揭晓时不会消耗”的警告。",
+                "修复插槽已满（`2/2`）时隐藏镶嵌建议的问题，并使用 `effective_sockets` 支持 3 槽物品。",
+                "加固 `socketables.py` 热数据读取，遇到 `PermissionError` 时自动回退到内置 `socketables.json`。",
+            ],
+        },
+    ),
+    ChangelogEntry(
         version="1.54.0",
         date="2026-12-26",
         title={

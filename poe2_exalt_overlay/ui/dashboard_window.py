@@ -113,6 +113,7 @@ from .passive_tree_dialog import PassiveTreePickerDialog
 from .search_studio import SharedCorruptToggle
 from .sparkline import PriceHistoryChartWidget
 from .tabs.ascendancy_tab import AscendancyTabWidget, DEFAULT_RESULTS_COL_WIDTHS
+from .tabs.socketables_panel import SocketablesPanel
 from .tabs.build_tab import BuildTabWidget
 from .tabs.exchange_tab import ExchangeTabWidget
 from .tabs.filter_tab import FilterTabWidget
@@ -331,6 +332,7 @@ class DashboardWindow(QMainWindow):
         "gear_list": [76, 124],
         "upg_results": [54, 96, 124, 108, 134, 36, 86, 146],
         "craft_steps": [34, 100, 155, 42, 114, 96, 178],
+        "craft_socketables": [188, 76, 198, 120, 52, 78, 52],
         "ascendancy_results": list(DEFAULT_RESULTS_COL_WIDTHS),
         "history": [76, 380, 96, 136, 260],
     }
@@ -465,6 +467,8 @@ class DashboardWindow(QMainWindow):
         self._craft_current_item: ParsedItem | None = None
         self._craft_plan: CraftPlanResult | None = None
         self._craft_visible_recs: list[CraftRecommendation] = []
+        self._craft_direction_mode: str = "build"
+        self._craft_build_profile: Any | None = None
 
         self._restoring_layout: bool = True
         self._managed_splitters: dict[str, QSplitter] = {}
@@ -1814,14 +1818,14 @@ class DashboardWindow(QMainWindow):
         # --- Sekme 4: Craft Önerisi ---
         craft_tab = QWidget()
         cr_main = QVBoxLayout(craft_tab)
-        cr_main.setContentsMargins(10, 10, 10, 10)
-        cr_main.setSpacing(8)
+        cr_main.setContentsMargins(10, 6, 10, 6)
+        cr_main.setSpacing(6)
 
         cr_ctrl = QFrame()
         cr_ctrl.setObjectName("GoldCard")
         cr_ctrl_lay = QVBoxLayout(cr_ctrl)
-        cr_ctrl_lay.setContentsMargins(10, 8, 10, 8)
-        cr_ctrl_lay.setSpacing(6)
+        cr_ctrl_lay.setContentsMargins(10, 5, 10, 5)
+        cr_ctrl_lay.setSpacing(4)
 
         cr_r1 = QHBoxLayout()
         cr_r1.setSpacing(8)
@@ -1849,23 +1853,77 @@ class DashboardWindow(QMainWindow):
 
         cr_r2 = QHBoxLayout()
         cr_r2.setSpacing(8)
+        dir_frame = QFrame()
+        dir_frame.setObjectName("ModeSwitchFrame")
+        dir_lay = QHBoxLayout(dir_frame)
+        dir_lay.setContentsMargins(2, 2, 2, 2)
+        dir_lay.setSpacing(2)
+        self.craft_dir_group = QButtonGroup(self)
+        self.craft_dir_group.setExclusive(True)
+        self.craft_dir_build_btn = QPushButton(t("dash.craft.dir.build"))
+        self.craft_dir_build_btn.setObjectName("ModeTabBtn")
+        self.craft_dir_build_btn.setCheckable(True)
+        self.craft_dir_build_btn.setChecked(True)
+        self.craft_dir_build_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.craft_dir_build_btn.clicked.connect(lambda _chk=False: self.set_craft_direction_mode("build", emit=True))
+        self.craft_dir_group.addButton(self.craft_dir_build_btn)
+        dir_lay.addWidget(self.craft_dir_build_btn)
+
+        self.craft_dir_item_btn = QPushButton(t("dash.craft.dir.item"))
+        self.craft_dir_item_btn.setObjectName("ModeTabBtn")
+        self.craft_dir_item_btn.setCheckable(True)
+        self.craft_dir_item_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.craft_dir_item_btn.clicked.connect(lambda _chk=False: self.set_craft_direction_mode("item", emit=True))
+        self.craft_dir_group.addButton(self.craft_dir_item_btn)
+        dir_lay.addWidget(self.craft_dir_item_btn)
+        cr_r2.addWidget(dir_frame)
+
+        self.craft_build_dna_pill = QPushButton(t("build.dna.empty"))
+        self.craft_build_dna_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.craft_build_dna_pill.setToolTip(t("dash.craft.dna_pill_tip"))
+        self.craft_build_dna_pill.setStyleSheet(
+            "QPushButton { background-color: #18202E; border: 1px solid #35415B; border-radius: 4px;"
+            " color: #C5E87E; font-size: 11px; font-weight: 600; padding: 3px 9px; }"
+            "QPushButton:hover { border-color: #F3CA63; color: #F5E8C4; }"
+        )
+        self.craft_build_dna_pill.clicked.connect(self.open_build_tab)
+        cr_r2.addWidget(self.craft_build_dna_pill)
+        cr_r2.addStretch(1)
+
+        self.craft_refresh_btn = QPushButton(t("dash.craft.refresh_btn"))
+        self.craft_refresh_btn.clicked.connect(self.craft_refresh_prices_requested.emit)
+        cr_r2.addWidget(self.craft_refresh_btn)
+        cr_ctrl_lay.addLayout(cr_r2)
+
+        cr_r3 = QHBoxLayout()
+        cr_r3.setSpacing(8)
         self.craft_goal_lbl = QLabel(t("dash.craft.goal_lbl"))
         self.craft_goal_lbl.setStyleSheet("color:#CFD6E6;font-weight:600;background:transparent;")
-        cr_r2.addWidget(self.craft_goal_lbl)
+        cr_r3.addWidget(self.craft_goal_lbl)
 
         self.craft_goal_combo = QComboBox()
-        self.craft_goal_combo.addItem(t("dash.craft.goal.auto"), "auto")
-        self.craft_goal_combo.addItem(t("dash.craft.goal.phys_dps"), "phys_dps")
-        self.craft_goal_combo.addItem(t("dash.craft.goal.ele_dps"), "ele_dps")
-        self.craft_goal_combo.addItem(t("dash.craft.goal.caster"), "caster")
-        self.craft_goal_combo.addItem(t("dash.craft.goal.defence"), "defence")
-        self.craft_goal_combo.addItem(t("dash.craft.goal.life_res"), "life_res")
+        for g_key in (
+            "auto",
+            "phys_dps",
+            "ele_dps",
+            "bleed",
+            "lightning",
+            "fire",
+            "cold",
+            "chaos",
+            "crit",
+            "caster",
+            "minion",
+            "defence",
+            "life_res",
+        ):
+            self.craft_goal_combo.addItem(t(f"dash.craft.goal.{g_key}"), g_key)
         self.craft_goal_combo.currentIndexChanged.connect(self._emit_craft_options_changed)
-        cr_r2.addWidget(self.craft_goal_combo)
+        cr_r3.addWidget(self.craft_goal_combo)
 
         self.craft_budget_lbl = QLabel(t("dash.craft.budget_lbl"))
         self.craft_budget_lbl.setStyleSheet("color:#CFD6E6;font-weight:600;background:transparent;")
-        cr_r2.addWidget(self.craft_budget_lbl)
+        cr_r3.addWidget(self.craft_budget_lbl)
 
         self.craft_budget_combo = QComboBox()
         self.craft_budget_combo.addItem(t("dash.craft.budget.auto"), "auto")
@@ -1873,19 +1931,15 @@ class DashboardWindow(QMainWindow):
         self.craft_budget_combo.addItem(t("dash.craft.budget.mid"), "mid")
         self.craft_budget_combo.addItem(t("dash.craft.budget.endgame"), "endgame")
         self.craft_budget_combo.currentIndexChanged.connect(self._emit_craft_options_changed)
-        cr_r2.addWidget(self.craft_budget_combo)
+        cr_r3.addWidget(self.craft_budget_combo)
 
         self.craft_show_expensive_chk = QCheckBox(t("dash.craft.show_expensive"))
         self.craft_show_expensive_chk.setChecked(True)
         self.craft_show_expensive_chk.setToolTip(t("dash.craft.show_expensive_tip"))
         self.craft_show_expensive_chk.toggled.connect(lambda _chk: self._render_craft_table())
-        cr_r2.addWidget(self.craft_show_expensive_chk)
-        cr_r2.addStretch(1)
-
-        self.craft_refresh_btn = QPushButton(t("dash.craft.refresh_btn"))
-        self.craft_refresh_btn.clicked.connect(self.craft_refresh_prices_requested.emit)
-        cr_r2.addWidget(self.craft_refresh_btn)
-        cr_ctrl_lay.addLayout(cr_r2)
+        cr_r3.addWidget(self.craft_show_expensive_chk)
+        cr_r3.addStretch(1)
+        cr_ctrl_lay.addLayout(cr_r3)
 
         cr_main.addWidget(cr_ctrl)
 
@@ -1939,7 +1993,7 @@ class DashboardWindow(QMainWindow):
         cv_lay.addWidget(self.craft_verdict_cap_lbl)
         self.craft_verdict_lbl = QLabel("—")
         self.craft_verdict_lbl.setWordWrap(True)
-        self.craft_verdict_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.craft_verdict_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.MinimumExpanding)
         self.craft_verdict_lbl.setStyleSheet("color:#F5E8C4;font-size:12px;font-weight:700;background:transparent;")
         cv_lay.addWidget(self.craft_verdict_lbl)
         self.craft_safe_cost_lbl = QLabel(t("dash.craft.safe_cost_init"))
@@ -1970,7 +2024,56 @@ class DashboardWindow(QMainWindow):
         cr_right.setMinimumWidth(400)
         cr_right_lay = QVBoxLayout(cr_right)
         cr_right_lay.setContentsMargins(0, 0, 0, 0)
-        cr_right_lay.setSpacing(8)
+        cr_right_lay.setSpacing(6)
+
+        # Sub-tab switcher: Craft Planı | Soketler & Simülatör (N)
+        cr_sub_bar = QHBoxLayout()
+        cr_sub_bar.setSpacing(6)
+        self.craft_sub_group = QButtonGroup(self)
+        self.craft_sub_group.setExclusive(True)
+        self.craft_sub_plan_btn = QPushButton(t("dash.craft.sub.plan"))
+        self.craft_sub_plan_btn.setObjectName("ChipButton")
+        self.craft_sub_plan_btn.setCheckable(True)
+        self.craft_sub_plan_btn.setChecked(True)
+        self.craft_sub_plan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.craft_sub_plan_btn.clicked.connect(lambda _chk=False: self._set_craft_subtab(0))
+        self.craft_sub_group.addButton(self.craft_sub_plan_btn)
+        cr_sub_bar.addWidget(self.craft_sub_plan_btn)
+
+        self.craft_sub_sockets_btn = QPushButton(t("dash.craft.sub.sockets", count=0).replace("&", "&&"))
+        self.craft_sub_sockets_btn.setObjectName("ChipButton")
+        self.craft_sub_sockets_btn.setCheckable(True)
+        self.craft_sub_sockets_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.craft_sub_sockets_btn.clicked.connect(lambda _chk=False: self._set_craft_subtab(1))
+        self.craft_sub_group.addButton(self.craft_sub_sockets_btn)
+        cr_sub_bar.addWidget(self.craft_sub_sockets_btn)
+        cr_sub_bar.addStretch(1)
+        cr_right_lay.addLayout(cr_sub_bar)
+
+        self.craft_right_stack = QStackedWidget()
+
+        # Page 0: Craft Planı
+        cr_plan_page = QWidget()
+        cr_plan_lay = QVBoxLayout(cr_plan_page)
+        cr_plan_lay.setContentsMargins(0, 0, 0, 0)
+        cr_plan_lay.setSpacing(6)
+
+        self.craft_mismatch_banner = QFrame()
+        self.craft_mismatch_banner.setObjectName("WarningBanner")
+        cmb_lay = QHBoxLayout(self.craft_mismatch_banner)
+        cmb_lay.setContentsMargins(10, 5, 10, 5)
+        cmb_lay.setSpacing(8)
+        self.craft_mismatch_lbl = QLabel("")
+        self.craft_mismatch_lbl.setWordWrap(True)
+        self.craft_mismatch_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.craft_mismatch_lbl.setStyleSheet("color:#F3CA63;background:transparent;font-size:11px;font-weight:600;")
+        cmb_lay.addWidget(self.craft_mismatch_lbl, 1)
+        self.craft_switch_to_item_btn = QPushButton(t("dash.craft.mismatch.switch_btn"))
+        self.craft_switch_to_item_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.craft_switch_to_item_btn.clicked.connect(lambda _chk=False: self.set_craft_direction_mode("item", emit=True))
+        cmb_lay.addWidget(self.craft_switch_to_item_btn)
+        self.craft_mismatch_banner.hide()
+        cr_plan_lay.addWidget(self.craft_mismatch_banner)
 
         self.craft_warning_banner = QFrame()
         self.craft_warning_banner.setObjectName("WarningBanner")
@@ -1981,7 +2084,7 @@ class DashboardWindow(QMainWindow):
         self.craft_warning_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.craft_warning_lbl.setStyleSheet("color:#F3CA63;background:transparent;font-size:11px;")
         cwb_lay.addWidget(self.craft_warning_lbl)
-        cr_right_lay.addWidget(self.craft_warning_banner)
+        cr_plan_lay.addWidget(self.craft_warning_banner)
 
         self.craft_table = QTableWidget(0, 7)
         self.craft_table.setHorizontalHeaderLabels([
@@ -2000,22 +2103,29 @@ class DashboardWindow(QMainWindow):
         self.craft_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.craft_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._configure_resizable_table("craft_steps", self.craft_table)
-        self.craft_table.setMinimumHeight(140)
+        self.craft_table.setMinimumHeight(96)
         self.craft_table.cellClicked.connect(self._on_craft_row_clicked)
         self.craft_table.cellDoubleClicked.connect(self._on_craft_row_double_clicked)
 
         craft_detail_card = QFrame()
         craft_detail_card.setObjectName("SurfaceCard")
-        craft_detail_card.setMinimumHeight(105)
+        craft_detail_card.setMinimumHeight(82)
         cdc_lay = QVBoxLayout(craft_detail_card)
-        cdc_lay.setContentsMargins(10, 8, 10, 8)
-        cdc_lay.setSpacing(5)
+        cdc_lay.setContentsMargins(10, 6, 10, 6)
+        cdc_lay.setSpacing(4)
 
         cdc_hdr = QHBoxLayout()
         cdc_hdr.setSpacing(8)
         self.craft_detail_title_lbl = QLabel(t("dash.craft.detail_title"))
+        self.craft_detail_title_lbl.setWordWrap(True)
         self.craft_detail_title_lbl.setStyleSheet("color:#F3CA63;font-size:12px;font-weight:700;background:transparent;")
         cdc_hdr.addWidget(self.craft_detail_title_lbl, 1)
+
+        self.craft_compare_sockets_btn = QPushButton(t("dash.craft.compare_sockets_btn"))
+        self.craft_compare_sockets_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.craft_compare_sockets_btn.clicked.connect(lambda _chk=False: self._set_craft_subtab(1))
+        self.craft_compare_sockets_btn.hide()
+        cdc_hdr.addWidget(self.craft_compare_sockets_btn)
 
         self.craft_lookup_market_btn = QPushButton(t("dash.craft.lookup_btn"))
         self.craft_lookup_market_btn.clicked.connect(self._on_craft_lookup_market_clicked)
@@ -2040,7 +2150,16 @@ class DashboardWindow(QMainWindow):
         self.craft_v_splitter.addWidget(self.craft_table)
         self.craft_v_splitter.addWidget(craft_detail_card)
         self._register_splitter("craft_v", self.craft_v_splitter)
-        cr_right_lay.addWidget(self.craft_v_splitter, 1)
+        cr_plan_lay.addWidget(self.craft_v_splitter, 1)
+
+        # Page 1: Soketler & Simülatör
+        self.socketables_panel = SocketablesPanel()
+        self.socketables_panel.lookup_market_requested.connect(self.open_market_search_for)
+        self._configure_resizable_table("craft_socketables", self.socketables_panel.table)
+
+        self.craft_right_stack.addWidget(cr_plan_page)
+        self.craft_right_stack.addWidget(self.socketables_panel)
+        cr_right_lay.addWidget(self.craft_right_stack, 1)
 
         self.craft_h_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.craft_h_splitter.addWidget(cr_left)
@@ -2934,16 +3053,35 @@ class DashboardWindow(QMainWindow):
         self.craft_sample_btn.setToolTip(t("dash.craft.sample_tip"))
         self.craft_to_upgrade_btn.setText(t("dash.craft.to_upgrade_btn"))
         self.craft_to_upgrade_btn.setToolTip(t("dash.craft.to_upgrade_tip"))
+        self.craft_dir_build_btn.setText(t("dash.craft.dir.build"))
+        self.craft_dir_item_btn.setText(t("dash.craft.dir.item"))
+        self.craft_build_dna_pill.setToolTip(t("dash.craft.dna_pill_tip"))
+        self._refresh_craft_dna_pill()
+        self.craft_sub_plan_btn.setText(t("dash.craft.sub.plan"))
+        sock_n = len(getattr(self._craft_plan, "socketable_options", None) or []) if self._craft_plan is not None else 0
+        self.craft_sub_sockets_btn.setText(t("dash.craft.sub.sockets", count=sock_n).replace("&", "&&"))
+        self.craft_switch_to_item_btn.setText(t("dash.craft.mismatch.switch_btn"))
+        self.craft_compare_sockets_btn.setText(t("dash.craft.compare_sockets_btn"))
         self.craft_goal_lbl.setText(t("dash.craft.goal_lbl"))
         self._set_combo_labels(
             self.craft_goal_combo,
             {
-                "auto": t("dash.craft.goal.auto"),
-                "phys_dps": t("dash.craft.goal.phys_dps"),
-                "ele_dps": t("dash.craft.goal.ele_dps"),
-                "caster": t("dash.craft.goal.caster"),
-                "defence": t("dash.craft.goal.defence"),
-                "life_res": t("dash.craft.goal.life_res"),
+                g_key: t(f"dash.craft.goal.{g_key}")
+                for g_key in (
+                    "auto",
+                    "phys_dps",
+                    "ele_dps",
+                    "bleed",
+                    "lightning",
+                    "fire",
+                    "cold",
+                    "chaos",
+                    "crit",
+                    "caster",
+                    "minion",
+                    "defence",
+                    "life_res",
+                )
             },
         )
         self.craft_budget_lbl.setText(t("dash.craft.budget_lbl"))
@@ -2975,6 +3113,8 @@ class DashboardWindow(QMainWindow):
             t("dash.craft.col.summary"),
         ])
         self.craft_lookup_market_btn.setText(t("dash.craft.lookup_btn"))
+        if hasattr(self, "socketables_panel"):
+            self.socketables_panel.retranslate_ui()
         if self._craft_plan is not None:
             self.set_craft_plan(self._craft_plan)
         else:
@@ -5294,6 +5434,58 @@ class DashboardWindow(QMainWindow):
         goal = str(self.craft_goal_combo.currentData() or "auto")
         return budget, goal
 
+    def current_craft_direction_mode(self) -> str:
+        return self._craft_direction_mode
+
+    def set_craft_direction_mode(self, mode: str, *, emit: bool = False) -> None:
+        norm = "item" if str(mode or "build").strip().lower() == "item" else "build"
+        self._craft_direction_mode = norm
+        self.craft_dir_build_btn.setChecked(norm == "build")
+        self.craft_dir_item_btn.setChecked(norm == "item")
+        self._refresh_craft_dna_pill()
+        if emit:
+            self._emit_craft_options_changed()
+
+    def set_craft_build_profile(self, profile: Any | None) -> None:
+        self._craft_build_profile = profile
+        self._refresh_craft_dna_pill()
+        if hasattr(self, "socketables_panel"):
+            self.socketables_panel.set_build_profile(profile)
+
+    def _refresh_craft_dna_pill(self) -> None:
+        if not hasattr(self, "craft_build_dna_pill"):
+            return
+        prof = self._craft_build_profile
+        summary = prof.dna_summary() if (prof is not None and hasattr(prof, "dna_summary")) else ""
+        if self._craft_direction_mode == "item":
+            self.craft_build_dna_pill.setText(t("dash.craft.dir.item_pill"))
+            self.craft_build_dna_pill.setStyleSheet(
+                "QPushButton { background-color: #1D2230; border: 1px solid #353D52; border-radius: 4px;"
+                " color: #9DA7BE; font-size: 11px; font-weight: 600; padding: 3px 9px; }"
+                "QPushButton:hover { border-color: #F3CA63; color: #F5E8C4; }"
+            )
+            return
+        if summary:
+            self.craft_build_dna_pill.setText(f"DNA: {summary}")
+            self.craft_build_dna_pill.setStyleSheet(
+                "QPushButton { background-color: #1C2719; border: 1px solid #5D7E38; border-radius: 4px;"
+                " color: #C5E87E; font-size: 11px; font-weight: 700; padding: 3px 9px; }"
+                "QPushButton:hover { border-color: #F3CA63; color: #F5E8C4; }"
+            )
+        else:
+            self.craft_build_dna_pill.setText(t("build.dna.empty"))
+            self.craft_build_dna_pill.setStyleSheet(
+                "QPushButton { background-color: #18202E; border: 1px solid #35415B; border-radius: 4px;"
+                " color: #9DA7BE; font-size: 11px; font-weight: 600; padding: 3px 9px; }"
+                "QPushButton:hover { border-color: #F3CA63; color: #F5E8C4; }"
+            )
+
+    def _set_craft_subtab(self, index: int) -> None:
+        idx = 1 if index == 1 else 0
+        self.craft_right_stack.setCurrentIndex(idx)
+        self.craft_sub_plan_btn.setChecked(idx == 0)
+        self.craft_sub_sockets_btn.setChecked(idx == 1)
+
     def _on_craft_gear_combo_changed(self, _idx: int = 0) -> None:
         slot = str(self.craft_gear_combo.currentData() or "")
         if slot:
@@ -5345,14 +5537,15 @@ class DashboardWindow(QMainWindow):
 
         q_txt = f"%{an.current_quality} / %{an.max_quality}" if an.max_quality > 0 else t("dash.craft.none")
         self.craft_kpi_quality.setText(q_txt)
+        eff_socks = int(getattr(plan, "effective_sockets", 0) or an.max_sockets or 0)
         s_txt = (
             t(
                 "dash.craft.sock_val",
                 cur=an.current_sockets,
-                maxs=an.max_sockets,
+                maxs=eff_socks,
                 filled=an.filled_rune_mods,
             )
-            if an.max_sockets > 0
+            if eff_socks > 0
             else t("dash.craft.none")
         )
         self.craft_kpi_sockets.setText(s_txt)
@@ -5384,6 +5577,9 @@ class DashboardWindow(QMainWindow):
             self.craft_safe_cost_lbl.setText(t("dash.craft.safe_cost_locked"))
         else:
             self.craft_safe_cost_lbl.setText(t("dash.craft.safe_cost_free"))
+        self.craft_verdict_lbl.updateGeometry()
+        if self.craft_verdict_card.layout() is not None:
+            self.craft_verdict_card.layout().activate()
 
         # Mod ve öne çıkan stat özeti (RichText)
         html_lines: list[str] = []
@@ -5417,6 +5613,18 @@ class DashboardWindow(QMainWindow):
                 f"<div style='margin-top:4px;color:#70E69A;font-weight:700;'>{html.escape(t('dash.craft.unrev_row'))}</div>"
             )
         self.craft_mods_lbl.setText("".join(html_lines) or t("dash.craft.no_mods"))
+
+        mismatch_txt = str(getattr(plan, "build_mismatch_hint", "") or "")
+        if mismatch_txt and self._craft_direction_mode == "build":
+            self.craft_mismatch_lbl.setText(t("dash.craft.mismatch.msg", detail=mismatch_txt))
+            self.craft_mismatch_banner.show()
+        else:
+            self.craft_mismatch_banner.hide()
+
+        sock_opts = list(getattr(plan, "socketable_options", None) or [])
+        self.craft_sub_sockets_btn.setText(t("dash.craft.sub.sockets", count=len(sock_opts)).replace("&", "&&"))
+        if hasattr(self, "socketables_panel"):
+            self.socketables_panel.set_plan(plan, rates=plan.rates)
 
         if plan.warnings:
             self.set_craft_status("  |  ".join(plan.warnings), kind="error" if an.is_locked else "warning")
@@ -5494,6 +5702,7 @@ class DashboardWindow(QMainWindow):
             self.craft_detail_title_lbl.setText(t("dash.craft.no_steps_title"))
             self.craft_detail_body_lbl.setText(t("dash.craft.no_steps_body"))
             self.craft_detail_warn_lbl.hide()
+            self.craft_compare_sockets_btn.hide()
 
     def _on_craft_row_clicked(self, row: int, _col: int) -> None:
         if not (0 <= row < len(self._craft_visible_recs)):
@@ -5517,6 +5726,8 @@ class DashboardWindow(QMainWindow):
             self.craft_detail_warn_lbl.show()
         else:
             self.craft_detail_warn_lbl.hide()
+        is_sock = rec.phase == "socket_alt" or rec.category_tag in ("Rune", "SoulCore", "Idol", "AbyssalEye", t("craft.tag.rune_core"))
+        self.craft_compare_sockets_btn.setVisible(is_sock)
 
     def _on_craft_row_double_clicked(self, row: int, _col: int) -> None:
         if 0 <= row < len(self._craft_visible_recs):

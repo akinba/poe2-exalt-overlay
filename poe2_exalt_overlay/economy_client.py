@@ -49,13 +49,13 @@ CORE_EXCHANGE_CATEGORIES: tuple[str, ...] = (
     "Breach",
     "Delirium",
     "Abyss",
+    "Idols",
 )
 
 ALL_EXCHANGE_CATEGORIES: tuple[str, ...] = CORE_EXCHANGE_CATEGORIES + (
     "Expedition",
     "UncutGems",
     "LineageSupportGems",
-    "Idols",
     "Verisium",
     "Forgemarks",
 )
@@ -498,6 +498,8 @@ class EconomyClient:
             vol_primary = line.get("volumePrimaryValue")
             vol_ex = round(float(vol_primary) * exalt_per_primary, 2) if (vol_primary is not None and exalt_per_primary > 0) else None
 
+            raw_img = str(meta.get("image") or "").strip()
+            icon_url = f"https://web.poecdn.com{raw_img}" if raw_img.startswith("/") else raw_img
             quotes.append(
                 EconomyQuote(
                     name=name,
@@ -509,7 +511,7 @@ class EconomyClient:
                     change_7d=float(change_7d) if change_7d is not None else None,
                     sparkline=spark_data,
                     volume_exalted=vol_ex,
-                    icon_url=str(meta.get("image") or ""),
+                    icon_url=icon_url,
                     source="poe.ninja",
                 )
             )

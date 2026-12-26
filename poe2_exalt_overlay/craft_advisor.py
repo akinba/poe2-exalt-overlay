@@ -22,6 +22,7 @@ from .models import (
     ModOrigin,
     ParsedItem,
 )
+from .socketables import SocketableOption, rank_socketables_for_item
 
 _CRAFT_POOLS_PATH = Path(__file__).resolve().parent / "data" / "craft_pools.json"
 
@@ -73,10 +74,16 @@ class WaystoneGradeResult:
 
 @dataclass
 class CraftPlanResult(_BaseCraftPlanResult):
-    """Backwards-compatible CraftPlanResult enriched with EV options and Waystone/Tablet grading."""
+    """Backwards-compatible CraftPlanResult enriched with EV options, socketables, and build direction."""
 
     ev_options: list[CraftEVOption] = field(default_factory=list)
     waystone_grade: WaystoneGradeResult | None = None
+    direction_mode: str = "item"
+    active_direction_label: str = ""
+    build_mismatch_hint: str = ""
+    effective_sockets: int = 0
+    socketable_options: list[SocketableOption] = field(default_factory=list)
+    is_shaman_bonded: bool = False
 
 
 _DANGER_WAYSTONE_PATTERNS = (
@@ -663,10 +670,19 @@ class CraftAdvisor:
         if cls in ("Rings", "Amulets"):
             cat_map = {
                 "phys_dps": ("Reaver Catalyst", t("craft.qual.cat_phys")),
+                "bleed": ("Reaver Catalyst", t("craft.qual.cat_phys")),
+                "crit": ("Reaver Catalyst", t("craft.qual.cat_phys")),
                 "ele_dps": ("Xoph's Catalyst", t("craft.qual.cat_ele")),
+                "fire": ("Xoph's Catalyst", t("craft.qual.cat_ele")),
+                "ignite": ("Xoph's Catalyst", t("craft.qual.cat_ele")),
+                "cold": ("Tul's Catalyst", t("craft.qual.cat_cold")),
+                "lightning": ("Esh's Catalyst", t("craft.qual.cat_lightning")),
+                "chaos": ("Chayula's Catalyst", t("craft.qual.cat_chaos")),
+                "poison": ("Chayula's Catalyst", t("craft.qual.cat_chaos")),
                 "caster": ("Sibilant Catalyst", t("craft.qual.cat_caster")),
                 "defence": ("Carapace Catalyst", t("craft.qual.cat_def")),
                 "life_res": ("Flesh Catalyst", t("craft.qual.cat_life")),
+                "minion": ("Flesh Catalyst", t("craft.qual.cat_life")),
             }
             return cat_map.get(effective_goal, ("Flesh Catalyst", t("craft.qual.cat_default")))
         return "Armourer's Scrap", t("craft.qual.fallback")
@@ -680,10 +696,15 @@ class CraftAdvisor:
         """(currency_name, budget_tier, action_title, why, synergy) listesi döndürür."""
         cat = analysis.item_category
         if cat == "martial_weapon":
-            if effective_goal == "ele_dps":
+            if effective_goal in ("ele_dps", "lightning", "fire", "cold", "ignite"):
+                rune_name = {
+                    "fire": "Greater Desert Rune",
+                    "ignite": "Greater Desert Rune",
+                    "cold": "Greater Glacial Rune",
+                }.get(effective_goal, "Greater Storm Rune")
                 return [
                     (
-                        "Greater Storm Rune",
+                        rune_name,
                         "budget",
                         t("craft.rune.ele_title"),
                         t("craft.rune.ele_why"),
@@ -780,13 +801,31 @@ class CraftAdvisor:
                     t("craft.ess.haste_title"),
                     t("craft.ess.haste_why"),
                 ))
-            if effective_goal == "phys_dps" and "level of all" not in low_mods:
+            if effective_goal in ("fire", "ignite") and "fire damage" not in low_mods:
+                out.append((
+                    "Perfect Essence of Flames",
+                    t("craft.ess.flames_title"),
+                    t("craft.ess.flames_why"),
+                ))
+            elif effective_goal == "cold" and "cold damage" not in low_mods:
+                out.append((
+                    "Perfect Essence of Ice",
+                    t("craft.ess.ice_title"),
+                    t("craft.ess.ice_why"),
+                ))
+            elif effective_goal == "lightning" and "lightning damage" not in low_mods:
+                out.append((
+                    "Perfect Essence of Electricity",
+                    t("craft.ess.elec_title"),
+                    t("craft.ess.elec_why"),
+                ))
+            if effective_goal in ("phys_dps", "bleed", "crit") and "level of all" not in low_mods:
                 out.append((
                     "Perfect Essence of Battle",
                     t("craft.ess.battle_title"),
                     t("craft.ess.battle_why"),
                 ))
-            if effective_goal == "phys_dps" and "adds " not in low_mods:
+            if effective_goal in ("phys_dps", "bleed", "crit") and "adds " not in low_mods:
                 out.append((
                     "Perfect Essence of Abrasion",
                     t("craft.ess.abra_title"),
@@ -862,6 +901,18 @@ class CraftAdvisor:
         eff_floor = min_mod_level if min_mod_level > 0 else 0
         eff_cap = item_level if item_level > 0 else 100
 
+        mapped_goal = {
+            "bleed": "phys_dps",
+            "crit": "phys_dps",
+            "fire": "ele_dps",
+            "cold": "ele_dps",
+            "lightning": "ele_dps",
+            "ignite": "ele_dps",
+            "chaos": "ele_dps",
+            "poison": "ele_dps",
+            "minion": "caster" if pool_key == "Weapons" else "life_res",
+        }.get(goal, goal)
+
         for m in mods:
             m_side = str(m.get("side") or "")
             if side in ("prefix", "suffix") and m_side != side:
@@ -875,7 +926,7 @@ class CraftAdvisor:
             w = float(m.get("est_weight") or 0.0) * tier_ratio
             total_w += w
             desired_for = set(m.get("desired_for") or [])
-            if goal in desired_for:
+            if goal in desired_for or mapped_goal in desired_for:
                 desired_w += w
 
         if total_w <= 0:
@@ -1205,6 +1256,8 @@ class CraftAdvisor:
         goal: str = "auto",
         quotes: list[EconomyQuote] | None = None,
         rates: CurrencyRates | None = None,
+        build_profile: Any | None = None,
+        direction_mode: str = "item",
     ) -> CraftPlanResult:
         analysis = self.analyze_item(item)
         resolved_league, resolved_rates, price_map = self._build_price_index(league, quotes, rates)
@@ -1213,15 +1266,56 @@ class CraftAdvisor:
         if budget_mode == "auto":
             eff_budget = {"leveling": "budget", "mid": "mid", "endgame": "endgame"}.get(analysis.item_tier_hint, "mid")
 
-        if goal == "auto":
+        req_dir = "build" if str(direction_mode or "item").strip().lower() == "build" else "item"
+        is_shaman = bool(
+            build_profile is not None
+            and hasattr(build_profile, "is_shaman_bonded")
+            and build_profile.is_shaman_bonded()
+        )
+        build_has_ctx = bool(
+            build_profile is not None
+            and (
+                (hasattr(build_profile, "has_dna") and build_profile.has_dna())
+                or str(getattr(build_profile, "preset_key", "custom")) != "custom"
+                or (hasattr(build_profile, "res_deficits") and bool(build_profile.res_deficits()))
+                or (hasattr(build_profile, "spirit_deficit") and int(build_profile.spirit_deficit() or 0) > 0)
+            )
+        )
+        mismatch_hint = ""
+        if req_dir == "build" and build_profile is not None and hasattr(build_profile, "detect_item_mismatch"):
+            mismatch_hint = str(build_profile.detect_item_mismatch(item) or "")
+
+        if goal != "auto":
+            eff_goal = goal
+            dir_label = t("dash.craft.dir.item") + f": {eff_goal}"
+        elif req_dir == "build" and build_has_ctx and hasattr(build_profile, "resolved_craft_goal"):
+            eff_goal = str(build_profile.resolved_craft_goal(analysis.item_category))
+            dna_txt = build_profile.dna_summary() if hasattr(build_profile, "dna_summary") else ""
+            dir_label = dna_txt or str(getattr(build_profile, "name", "") or getattr(build_profile, "preset_key", ""))
+        else:
             eff_goal = {
                 "physical": "phys_dps",
                 "elemental": "ele_dps",
                 "caster": "caster",
                 "defence": "defence",
             }.get(analysis.damage_profile, "life_res" if analysis.item_category in ("armour", "shield", "jewellery") else "phys_dps")
-        else:
-            eff_goal = goal
+            dir_label = t("dash.craft.dir.item") + f": {eff_goal}"
+
+        effective_sockets = max(int(analysis.current_sockets or 0), int(analysis.max_sockets or 0))
+        socketable_options = (
+            rank_socketables_for_item(
+                item,
+                quotes=quotes,
+                rates=resolved_rates,
+                build_profile=build_profile,
+                direction_mode=req_dir,
+                item_goal=eff_goal,
+                effective_sockets=max(1, effective_sockets) if effective_sockets > 0 else 1,
+                budget_mode=eff_budget,
+            )
+            if effective_sockets > 0
+            else []
+        )
 
         warnings: list[str] = []
         recs: list[CraftRecommendation] = []
@@ -1241,6 +1335,12 @@ class CraftAdvisor:
                 warnings=warnings,
                 recommendations=[],
                 waystone_grade=self.grade_waystone_or_tablet(item),
+                direction_mode=req_dir,
+                active_direction_label=dir_label,
+                build_mismatch_hint=mismatch_hint,
+                effective_sockets=effective_sockets,
+                socketable_options=socketable_options,
+                is_shaman_bonded=is_shaman,
             )
 
         # 2. Tanımsız (Unidentified) eşyalar
@@ -1271,6 +1371,12 @@ class CraftAdvisor:
                 safe_total_ex=recs[0].total_cost_ex or 0.0,
                 warnings=warnings,
                 recommendations=recs,
+                direction_mode=req_dir,
+                active_direction_label=dir_label,
+                build_mismatch_hint=mismatch_hint,
+                effective_sockets=effective_sockets,
+                socketable_options=socketable_options,
+                is_shaman_bonded=is_shaman,
             )
 
         # Bütçe/seviye uyarısı
@@ -1296,13 +1402,24 @@ class CraftAdvisor:
 
         # --- ADIM A: Açılmamış Desecrated Mod varsa EN ÖNCE Well of Souls ---
         if analysis.unrevealed_desecrated:
+            hint_key = {
+                "bleed": "phys_dps",
+                "crit": "phys_dps",
+                "fire": "ele_dps",
+                "cold": "ele_dps",
+                "lightning": "ele_dps",
+                "ignite": "ele_dps",
+                "chaos": "ele_dps",
+                "poison": "ele_dps",
+                "minion": "caster" if analysis.item_category in ("martial_weapon", "caster_weapon") else "life_res",
+            }.get(eff_goal, eff_goal)
             goal_mods_hint = {
                 "phys_dps": t("craft.goal.phys_dps"),
                 "ele_dps": t("craft.goal.ele_dps"),
                 "caster": t("craft.goal.caster"),
                 "defence": t("craft.goal.defence"),
                 "life_res": t("craft.goal.life_res"),
-            }.get(eff_goal, t("craft.goal.default"))
+            }.get(hint_key, t("craft.goal.default"))
             recs.append(
                 self._make_rec(
                     step_order=step,
@@ -1389,10 +1506,18 @@ class CraftAdvisor:
             )
             step += 1
 
-        empty_or_missing_sockets = max(0, analysis.max_sockets - analysis.filled_rune_mods)
-        if analysis.can_quality_socket and analysis.max_sockets > 0 and (analysis.missing_sockets > 0 or empty_or_missing_sockets > 0):
-            rune_qty = max(1, empty_or_missing_sockets)
+        empty_or_missing_sockets = max(0, effective_sockets - analysis.filled_rune_mods)
+        if analysis.can_quality_socket and effective_sockets > 0:
+            sockets_already_full = (analysis.missing_sockets == 0 and empty_or_missing_sockets == 0)
+            rune_qty = max(1, effective_sockets if sockets_already_full else empty_or_missing_sockets)
+            base_socket_names: set[str] = set()
             for r_name, r_tier, r_title, r_why, r_syn in self._pick_runes_for_item(analysis, eff_goal, price_map):
+                base_socket_names.add(r_name.lower())
+                warn_parts: list[str] = []
+                if r_tier == "endgame":
+                    warn_parts.append(t("craft.rune.endgame_warn"))
+                if sockets_already_full:
+                    warn_parts.append(t("craft.sock_alt.overwrite_warn"))
                 recs.append(
                     self._make_rec(
                         step_order=step,
@@ -1402,15 +1527,53 @@ class CraftAdvisor:
                         price_map=price_map,
                         quantity=rune_qty,
                         risk="safe",
-                        budget_tier=r_tier,
+                        budget_tier="mid" if (sockets_already_full and r_tier == "budget") else r_tier,
                         category_tag=t("craft.tag.rune_core"),
                         action_title=f"{rune_qty}x {r_name} — {r_title}",
                         why=r_why,
-                        warning=t("craft.rune.endgame_warn") if r_tier == "endgame" else "",
+                        warning=" · ".join(warn_parts),
                         synergy_with=r_syn,
                     )
                 )
                 step += 1
+
+            # Append top 2 Soul Core / Idol / Abyssal Eye / meta alternatives without double-counting safe_total_ex
+            alt_added = 0
+            for opt in socketable_options:
+                if alt_added >= 2:
+                    break
+                if opt.item.name.lower() in base_socket_names:
+                    continue
+                if opt.item.family == "Rune" and opt.item.tier in ("lesser", "normal"):
+                    continue
+                if opt.item.family == "Rune" and not opt.is_meta and not opt.fixes_build_gap:
+                    continue
+                alt_tier = "endgame" if (opt.total_price_ex is not None and opt.total_price_ex >= 60.0) or opt.item.tier in ("endgame", "ancient", "perfect") else "mid"
+                alt_qty = max(1, min(opt.max_copies, effective_sockets))
+                why_bits = [opt.delta_summary]
+                if opt.fixes_build_gap:
+                    why_bits.append(opt.fixes_build_gap)
+                elif opt.effect.mods:
+                    why_bits.append(opt.effect.mods[0])
+                recs.append(
+                    self._make_rec(
+                        step_order=step,
+                        phase="socket_alt",
+                        phase_label=t("craft.sock_alt.phase", family=opt.item.family),
+                        currency_name=opt.item.name,
+                        price_map=price_map,
+                        quantity=alt_qty,
+                        risk="safe",
+                        budget_tier=alt_tier,
+                        category_tag=opt.item.family,
+                        action_title=t("craft.sock_alt.title", qty=alt_qty, name=opt.item.name, delta=opt.delta_summary),
+                        why=" · ".join(b for b in why_bits if b),
+                        warning=" · ".join(opt.warnings),
+                        synergy_with=t("craft.sock_alt.syn"),
+                    )
+                )
+                step += 1
+                alt_added += 1
 
         # --- ADIM C: Unique Eşyalar ---
         if item.rarity == "Unique":
@@ -1707,6 +1870,8 @@ class CraftAdvisor:
                 bone_why_full = bone_why
                 if analysis.open_affixes == 0:
                     bone_why_full += t("craft.bone.full_warn")
+                if analysis.item_category in ("martial_weapon", "caster_weapon", "jewellery") and 0 < eff_lvl < 65:
+                    bone_why_full += " " + t("craft.omen.ilvl_gate_note", lvl=eff_lvl)
                 recs.append(
                     self._make_rec(
                         step_order=step,
@@ -1727,20 +1892,37 @@ class CraftAdvisor:
                 step += 1
 
                 if analysis.item_category in ("martial_weapon", "caster_weapon", "jewellery"):
-                    if eff_goal in ("phys_dps", "ele_dps"):
+                    faction_omen = ""
+                    faction_title = ""
+                    faction_why = ""
+                    if eff_goal in ("cold", "caster"):
+                        faction_omen = "Omen of the Blackblooded"
+                        faction_title = t("craft.omen.blackblooded_title")
+                        faction_why = t("craft.omen.blackblooded_why")
+                    elif eff_goal in ("lightning", "bleed", "chaos", "poison"):
+                        faction_omen = "Omen of the Sovereign"
+                        faction_title = t("craft.omen.sovereign_title")
+                        faction_why = t("craft.omen.sovereign_why")
+                    elif eff_goal in ("phys_dps", "ele_dps", "fire", "ignite", "crit", "minion"):
+                        faction_omen = "Omen of the Liege"
+                        faction_title = t("craft.liege.title")
+                        faction_why = t("craft.liege.why")
+
+                    if faction_omen and (eff_lvl == 0 or eff_lvl >= 65):
                         recs.append(
                             self._make_rec(
                                 step_order=step,
                                 phase="abyss",
                                 phase_label=t("craft.phase.abyss_faction"),
-                                currency_name="Omen of the Liege",
+                                currency_name=faction_omen,
                                 price_map=price_map,
                                 quantity=1,
                                 risk="safe",
                                 budget_tier="budget",
                                 category_tag=t("craft.tag.abyss_omen"),
-                                action_title=t("craft.liege.title"),
-                                why=t("craft.liege.why"),
+                                action_title=faction_title,
+                                why=faction_why,
+                                warning=t("craft.omen.timing_warn"),
                             )
                         )
                         step += 1
@@ -1930,18 +2112,20 @@ class CraftAdvisor:
             )
             step += 1
 
-        # Güvenli temel maliyet (mutually-exclusive üst tier alternatifleri çift saymadan)
+        # Güvenli temel maliyet (mutually-exclusive üst tier veya alternatif soket satırlarını çift saymadan)
         if eff_budget == "endgame":
             safe_total = sum(
                 r.total_cost_ex or 0.0
                 for r in recs
-                if r.risk == "safe" and (r.budget_tier != "endgame" or r.currency_name in ("Perfect Exalted Orb", "Perfect Iron Rune"))
+                if r.risk == "safe"
+                and r.phase != "socket_alt"
+                and (r.budget_tier != "endgame" or r.currency_name in ("Perfect Exalted Orb", "Perfect Iron Rune"))
             )
         else:
             safe_total = sum(
                 r.total_cost_ex or 0.0
                 for r in recs
-                if r.risk == "safe" and r.budget_tier == "budget"
+                if r.risk == "safe" and r.phase != "socket_alt" and r.budget_tier == "budget"
             )
 
         # Özet karar cümlesi
@@ -1984,4 +2168,10 @@ class CraftAdvisor:
             recommendations=recs,
             ev_options=ev_options,
             waystone_grade=waystone_grade,
+            direction_mode=req_dir,
+            active_direction_label=dir_label,
+            build_mismatch_hint=mismatch_hint,
+            effective_sockets=effective_sockets,
+            socketable_options=socketable_options,
+            is_shaman_bonded=is_shaman,
         )

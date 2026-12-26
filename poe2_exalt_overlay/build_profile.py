@@ -101,6 +101,40 @@ _SPIRIT_MOD_RE = re.compile(
 )
 
 
+DAMAGE_TYPE_KEYS: tuple[str, ...] = ("phys", "fire", "cold", "lightning", "chaos")
+PLAYSTYLE_TAG_KEYS: tuple[str, ...] = (
+    "hit",
+    "crit",
+    "bleed",
+    "ignite",
+    "poison",
+    "freeze",
+    "shock",
+    "spell",
+    "minion",
+    "totem",
+    "shaman_bonded",
+)
+DEFENCE_LAYER_KEYS: tuple[str, ...] = ("life", "armour", "evasion", "es")
+
+_VALID_DAMAGE_TYPES = frozenset(DAMAGE_TYPE_KEYS)
+_VALID_PLAYSTYLE_TAGS = frozenset(PLAYSTYLE_TAG_KEYS)
+_VALID_DEFENCE_LAYERS = frozenset(DEFENCE_LAYER_KEYS)
+
+
+def _clean_tag_list(raw: Any, allowed: frozenset[str]) -> list[str]:
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for val in raw:
+        key = str(val or "").strip().lower()
+        if key in allowed and key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
 @dataclass(frozen=True)
 class BuildPreset:
     key: str
@@ -108,6 +142,9 @@ class BuildPreset:
     regex_chips: list[str] = field(default_factory=list)
     stat_weights: dict[str, float] = field(default_factory=dict)
     hero_hints: list[str] = field(default_factory=list)
+    damage_types: tuple[str, ...] = ()
+    playstyle_tags: tuple[str, ...] = ()
+    defence_layers: tuple[str, ...] = ()
 
 
 BUILD_PRESETS: dict[str, BuildPreset] = {
@@ -125,6 +162,9 @@ BUILD_PRESETS: dict[str, BuildPreset] = {
             "skill_levels": 50.0,
         },
         hero_hints=["+Projectiles / Bow DPS", "30%+ Movement Speed", "Cap Ele Res after -60%"],
+        damage_types=("lightning",),
+        playstyle_tags=("hit", "crit", "shock"),
+        defence_layers=("life", "evasion"),
     ),
     "titan_slam": BuildPreset(
         key="titan_slam",
@@ -140,6 +180,9 @@ BUILD_PRESETS: dict[str, BuildPreset] = {
             "attributes": 0.7,
         },
         hero_hints=["High pDPS 2H Mace", "+Life & Armour", "Strength & Chaos Res"],
+        damage_types=("phys",),
+        playstyle_tags=("hit", "bleed"),
+        defence_layers=("life", "armour"),
     ),
     "witch_minions": BuildPreset(
         key="witch_minions",
@@ -154,6 +197,9 @@ BUILD_PRESETS: dict[str, BuildPreset] = {
             "chaos_res": 0.9,
         },
         hero_hints=["+Spirit on Sceptre/Amulet/Body", "+Level of Minion/All Skills", "Res & EHP"],
+        damage_types=("phys", "fire"),
+        playstyle_tags=("minion",),
+        defence_layers=("life", "es"),
     ),
     "stormweaver_es": BuildPreset(
         key="stormweaver_es",
@@ -168,6 +214,9 @@ BUILD_PRESETS: dict[str, BuildPreset] = {
             "attributes": 0.7,
         },
         hero_hints=["High ES & Int", "+Spell Skill Levels & Cast Speed", "Avoid Less Recovery maps"],
+        damage_types=("lightning", "cold"),
+        playstyle_tags=("spell", "shock", "crit"),
+        defence_layers=("es",),
     ),
     "invoker_crit": BuildPreset(
         key="invoker_crit",
@@ -183,6 +232,9 @@ BUILD_PRESETS: dict[str, BuildPreset] = {
             "ele_res": 1.0,
         },
         hero_hints=["Quarterstaff DPS + Crit%", "Spirit for Heralds/Buffs", "EV/ES Hybrid & Dex/Int"],
+        damage_types=("lightning", "cold"),
+        playstyle_tags=("hit", "crit", "freeze", "shock"),
+        defence_layers=("evasion", "es"),
     ),
     "custom": BuildPreset(
         key="custom",
@@ -190,6 +242,9 @@ BUILD_PRESETS: dict[str, BuildPreset] = {
         regex_chips=[],
         stat_weights={},
         hero_hints=[],
+        damage_types=(),
+        playstyle_tags=(),
+        defence_layers=(),
     ),
 }
 
@@ -225,9 +280,149 @@ class BuildProfile:
     spirit_total: int = 0
     spirit_reserved: int = 0
     source: str = "manual"  # "manual" | "pob2" | "dotbuild"
+    damage_types: list[str] = field(default_factory=list)
+    playstyle_tags: list[str] = field(default_factory=list)
+    defence_layers: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    def has_dna(self) -> bool:
+        return bool(self.damage_types or self.playstyle_tags or self.defence_layers)
+
+    def is_shaman_bonded(self) -> bool:
+        return (
+            "shaman_bonded" in self.playstyle_tags
+            or "shaman" in (self.char_class or "").lower()
+        )
+
+    def res_deficits(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for rk, cur, tgt in (
+            ("fire", self.fire_res, self.target_fire_res),
+            ("cold", self.cold_res, self.target_cold_res),
+            ("lightning", self.lightning_res, self.target_lightning_res),
+            ("chaos", self.chaos_res, self.target_chaos_res),
+        ):
+            if cur < tgt:
+                out[rk] = tgt - cur
+        return out
+
+    def spirit_deficit(self) -> int:
+        if self.spirit_reserved <= 0:
+            return 0
+        return max(0, self.spirit_reserved - self.spirit_total)
+
+    def dna_summary(self) -> str:
+        parts = [
+            *[k.title() for k in self.damage_types],
+            *[k.replace("_", " ").title() for k in self.playstyle_tags if k != "shaman_bonded"],
+            *[("ES" if k == "es" else k.title()) for k in self.defence_layers],
+        ]
+        if self.is_shaman_bonded():
+            parts.append("Bonded")
+        return " · ".join(parts)
+
+    def resolved_craft_goal(self, item_category: str = "") -> str:
+        cat = (item_category or "").strip().lower()
+        dmg = list(self.damage_types)
+        tags = list(self.playstyle_tags)
+        defs = list(self.defence_layers)
+        if not dmg and not tags and not defs and self.preset_key in BUILD_PRESETS:
+            preset = BUILD_PRESETS[self.preset_key]
+            dmg = list(preset.damage_types)
+            tags = list(preset.playstyle_tags)
+            defs = list(preset.defence_layers)
+
+        is_armour = cat in (
+            "armour",
+            "armor",
+            "body_armour",
+            "body armour",
+            "helmet",
+            "helmets",
+            "gloves",
+            "boots",
+            "shield",
+            "shields",
+            "bucklers",
+        )
+        if is_armour:
+            if self.res_deficits() or self.spirit_deficit() > 0:
+                return "life_res"
+            return "defence"
+
+        if cat in ("jewellery", "jewelry", "ring", "amulet", "belt"):
+            if "minion" in tags or self.spirit_deficit() > 0:
+                return "minion" if "minion" in tags else "life_res"
+            if self.res_deficits():
+                return "life_res"
+            if "spell" in tags and "hit" not in tags:
+                return "caster"
+            return "life_res"
+
+        if cat == "sceptre" or (cat == "sceptres") or ("minion" in tags and cat not in ("weapon", "bow", "crossbow")):
+            if "minion" in tags:
+                return "minion"
+        if "bleed" in tags:
+            return "bleed"
+        if "poison" in tags:
+            return "poison"
+        if "ignite" in tags:
+            return "ignite"
+        if cat in ("wand", "wands", "staff", "staves", "focus", "foci", "caster"):
+            if "minion" in tags:
+                return "minion"
+            return "caster"
+        if "spell" in tags and "hit" not in tags and "attack" not in cat:
+            return "caster"
+        for dt in ("lightning", "cold", "fire", "chaos"):
+            if dt in dmg:
+                return dt
+        if "phys" in dmg:
+            return "phys_dps"
+        if "crit" in tags:
+            return "crit"
+        if "minion" in tags:
+            return "minion"
+        if "spell" in tags:
+            return "caster"
+        return "phys_dps"
+
+    def detect_item_mismatch(self, item: ParsedItem) -> str | None:
+        dmg = set(self.damage_types)
+        tags = set(self.playstyle_tags)
+        defs = set(self.defence_layers)
+        if not dmg and not tags and not defs:
+            return None
+
+        cls = (item.item_class or "").strip().lower()
+        # Weapon mismatch checks
+        if item.weapon is not None and cls not in ("wands", "staves", "sceptres", "foci"):
+            if ("minion" in tags or "spell" in tags) and "hit" not in tags:
+                return f"Build ({self.dna_summary() or self.preset_key}) vs attack weapon ({item.item_class})"
+            if dmg == {"phys"} and "bleed" in tags and item.weapon.ele_dps > max(30.0, item.weapon.phys_dps * 1.4):
+                return f"Phys/Bleed build vs elemental-heavy weapon (eDPS {item.weapon.ele_dps:.0f} > pDPS {item.weapon.phys_dps:.0f})"
+            if dmg and "phys" not in dmg:
+                # Only warn when weapon is strongly tilted to an opposing element with zero matching element mods
+                mod_blob = " ".join(m.clean_text.lower() for m in item.mods)
+                matching_ele = any(dt in mod_blob for dt in dmg if dt in ("fire", "cold", "lightning", "chaos"))
+                opposing_eles = [e for e in ("fire", "cold", "lightning") if e not in dmg and f"{e} damage" in mod_blob]
+                if not matching_ele and opposing_eles and item.weapon.ele_dps > max(35.0, item.weapon.phys_dps * 1.2):
+                    return f"Build wants {'/'.join(sorted(dmg)).title()} vs {opposing_eles[0].title()}-focused weapon"
+
+        # Armour defence mismatch checks
+        if item.armour is not None and cls in ("body armours", "helmets", "gloves", "boots", "shields", "bucklers"):
+            ar, ev, es = item.armour.armour, item.armour.evasion, item.armour.energy_shield
+            if defs and (ar + ev + es) > 0:
+                pure_def = defs - {"life"}
+                if pure_def == {"es"} and es == 0 and (ar > 0 or ev > 0):
+                    return "Build defence is ES, but this item has no Energy Shield"
+                if pure_def == {"armour"} and ar == 0 and es > 0 and ev == 0:
+                    return "Build defence is Armour, but this item is pure Energy Shield"
+                if pure_def == {"evasion"} and ev == 0 and ar > 0 and es == 0:
+                    return "Build defence is Evasion, but this item is pure Armour"
+        return None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> BuildProfile:
@@ -272,6 +467,9 @@ class BuildProfile:
             spirit_total=_int("spirit_total", 0, 0, 5000),
             spirit_reserved=_int("spirit_reserved", 0, 0, 5000),
             source=source,
+            damage_types=_clean_tag_list(data.get("damage_types"), _VALID_DAMAGE_TYPES),
+            playstyle_tags=_clean_tag_list(data.get("playstyle_tags"), _VALID_PLAYSTYLE_TAGS),
+            defence_layers=_clean_tag_list(data.get("defence_layers"), _VALID_DEFENCE_LAYERS),
         )
 
 
@@ -398,6 +596,100 @@ def _is_gear_item(item: ParsedItem) -> bool:
     return bool(cls)
 
 
+def infer_build_dna_from_equipped(
+    equipped: dict[str, ParsedItem],
+) -> tuple[list[str], list[str], list[str]]:
+    """Infer (damage_types, playstyle_tags, defence_layers) from equipped PoE 2 items."""
+    dmg_scores: dict[str, float] = {k: 0.0 for k in DAMAGE_TYPE_KEYS}
+    tags: set[str] = set()
+    def_scores: dict[str, float] = {"life": 0.0, "armour": 0.0, "evasion": 0.0, "es": 0.0}
+
+    for item in equipped.values():
+        if item is None or not _is_gear_item(item):
+            continue
+        cls = (item.item_class or "").strip().lower()
+        mod_blob = " ".join(m.clean_text.lower() for m in item.mods)
+
+        if item.weapon is not None:
+            w = item.weapon
+            if cls in ("wands", "staves"):
+                tags.add("spell")
+            elif cls == "sceptres":
+                tags.add("minion")
+            else:
+                tags.add("hit")
+            if w.phys_dps > 0:
+                dmg_scores["phys"] += float(w.phys_dps)
+            if w.chaos_dps > 0:
+                dmg_scores["chaos"] += float(w.chaos_dps)
+            if w.ele_dps > 0:
+                # Split eDPS hint by explicit mod text when possible
+                if "fire damage" in mod_blob:
+                    dmg_scores["fire"] += float(w.ele_dps)
+                if "cold damage" in mod_blob:
+                    dmg_scores["cold"] += float(w.ele_dps)
+                if "lightning damage" in mod_blob:
+                    dmg_scores["lightning"] += float(w.ele_dps)
+            if (w.crit_chance or 0.0) >= 8.5 or "critical" in mod_blob:
+                tags.add("crit")
+
+        if item.armour is not None:
+            def_scores["armour"] += float(item.armour.armour or 0)
+            def_scores["evasion"] += float(item.armour.evasion or 0)
+            def_scores["es"] += float(item.armour.energy_shield or 0)
+
+        if "bleed" in mod_blob or "bleeding" in mod_blob:
+            tags.add("bleed")
+        if "ignite" in mod_blob:
+            tags.add("ignite")
+            dmg_scores["fire"] += 40.0
+        if "poison" in mod_blob:
+            tags.add("poison")
+            dmg_scores["chaos"] += 40.0
+        if "freeze" in mod_blob or "frozen" in mod_blob:
+            tags.add("freeze")
+        if "shock" in mod_blob:
+            tags.add("shock")
+        if "minion" in mod_blob or "minions" in mod_blob:
+            tags.add("minion")
+        if "totem" in mod_blob:
+            tags.add("totem")
+        if "spell damage" in mod_blob or "cast speed" in mod_blob or "level of all spell" in mod_blob:
+            tags.add("spell")
+        if "maximum life" in mod_blob:
+            def_scores["life"] += 50.0
+        if "increased lightning damage" in mod_blob:
+            dmg_scores["lightning"] += 35.0
+        if "increased fire damage" in mod_blob:
+            dmg_scores["fire"] += 35.0
+        if "increased cold damage" in mod_blob:
+            dmg_scores["cold"] += 35.0
+        if "increased chaos damage" in mod_blob:
+            dmg_scores["chaos"] += 35.0
+        if "increased physical damage" in mod_blob and cls in ("body armours", "helmets", "gloves", "boots", "rings", "amulets", "belts"):
+            dmg_scores["phys"] += 25.0
+
+    # Pick dominant damage types (top scores >= 45% of max)
+    max_dmg = max(dmg_scores.values()) if dmg_scores else 0.0
+    damage_types = (
+        [k for k in DAMAGE_TYPE_KEYS if dmg_scores[k] > 0 and dmg_scores[k] >= max_dmg * 0.45]
+        if max_dmg > 0
+        else []
+    )
+    playstyle_tags = [k for k in PLAYSTYLE_TAG_KEYS if k in tags]
+
+    def_layers: list[str] = []
+    if def_scores["life"] >= 100.0:
+        def_layers.append("life")
+    max_ar_ev_es = max(def_scores["armour"], def_scores["evasion"], def_scores["es"])
+    if max_ar_ev_es > 0:
+        for dk in ("armour", "evasion", "es"):
+            if def_scores[dk] >= max_ar_ev_es * 0.35:
+                def_layers.append(dk)
+
+    return damage_types, playstyle_tags, def_layers
+
+
 def aggregate_equipped_profile(
     equipped: dict[str, ParsedItem],
     base: BuildProfile | None = None,
@@ -450,6 +742,13 @@ def aggregate_equipped_profile(
         int_sum += c["int"]
         spirit_sum += c["spirit"]
 
+    if src.has_dna():
+        dmg_types = list(src.damage_types)
+        play_tags = list(src.playstyle_tags)
+        def_layers = list(src.defence_layers)
+    else:
+        dmg_types, play_tags, def_layers = infer_build_dna_from_equipped(equipped)
+
     return BuildProfile(
         name=src.name,
         preset_key=src.preset_key if src.preset_key in BUILD_PRESETS else "custom",
@@ -471,6 +770,9 @@ def aggregate_equipped_profile(
         spirit_total=spirit_sum,
         spirit_reserved=src.spirit_reserved,
         source=src.source,
+        damage_types=dmg_types,
+        playstyle_tags=play_tags,
+        defence_layers=def_layers,
     )
 
 
@@ -652,6 +954,68 @@ def _parse_pob2_xml(xml_text: str, *, source: str = "pob2") -> tuple[BuildProfil
     if preset_key not in BUILD_PRESETS:
         preset_key = "custom"
 
+    # Infer Build DNA & Shaman Bonded from PoB2 ascendancy, skills, items & stats
+    pob_text_parts: list[str] = [asc_class.lower(), char_class.lower()]
+    skills_el = root.find("Skills")
+    if skills_el is not None:
+        for gem_el in skills_el.iter("Gem"):
+            pob_text_parts.append(str(gem_el.attrib.get("nameSpec") or "").lower())
+            pob_text_parts.append(str(gem_el.attrib.get("skillId") or "").lower())
+    items_el = root.find("Items")
+    if items_el is not None:
+        for it_el in items_el.findall("Item"):
+            if it_el.text:
+                pob_text_parts.append(it_el.text.lower())
+    pob_blob = " ".join(pob_text_parts)
+
+    inferred_dmg: list[str] = []
+    for dt, kws in (
+        ("phys", ("physical", "slam", "mace", "bleed", "rend", "boneshatter")),
+        ("fire", ("fire", "ignite", "flame", "ember", "detonate", "incinerate")),
+        ("cold", ("cold", "freeze", "frost", "ice", "glacial", "chill")),
+        ("lightning", ("lightning", "shock", "spark", "arc", "storm", "tempest")),
+        ("chaos", ("chaos", "poison", "contagion", "essence drain", "despair")),
+    ):
+        if any(kw in pob_blob for kw in kws):
+            inferred_dmg.append(dt)
+    inferred_tags: list[str] = []
+    for pt, kws in (
+        ("hit", ("attack", "bow", "mace", "quarterstaff", "sword", "spear", "crossbow")),
+        ("crit", ("critical", "crit")),
+        ("bleed", ("bleed", "bleeding", "blood")),
+        ("ignite", ("ignite",)),
+        ("poison", ("poison",)),
+        ("freeze", ("freeze", "frozen")),
+        ("shock", ("shock",)),
+        ("spell", ("spell", "cast speed", "wand", "staff")),
+        ("minion", ("minion", "skeleton", "zombie", "spectre", "sceptre", "spirit")),
+        ("totem", ("totem",)),
+    ):
+        if any(kw in pob_blob for kw in kws):
+            inferred_tags.append(pt)
+    if "shaman" in asc_class.lower() or "wisdom of the maji" in pob_blob:
+        inferred_tags.append("shaman_bonded")
+
+    inferred_defs: list[str] = []
+    if _stat(("Life",), 0) >= 1200:
+        inferred_defs.append("life")
+    ar_v = _stat(("Armour",), 0)
+    ev_v = _stat(("Evasion",), 0)
+    es_v = _stat(("EnergyShield",), 0)
+    max_def = max(ar_v, ev_v, es_v)
+    if max_def > 0:
+        if ar_v >= max_def * 0.35:
+            inferred_defs.append("armour")
+        if ev_v >= max_def * 0.35:
+            inferred_defs.append("evasion")
+        if es_v >= max_def * 0.35:
+            inferred_defs.append("es")
+    if not inferred_dmg and not inferred_tags and not inferred_defs and preset_key in BUILD_PRESETS:
+        pr = BUILD_PRESETS[preset_key]
+        inferred_dmg = list(pr.damage_types)
+        inferred_tags = list(pr.playstyle_tags)
+        inferred_defs = list(pr.defence_layers)
+
     profile = BuildProfile(
         name=name,
         preset_key=preset_key,
@@ -673,6 +1037,9 @@ def _parse_pob2_xml(xml_text: str, *, source: str = "pob2") -> tuple[BuildProfil
         spirit_total=max(0, spirit_total),
         spirit_reserved=spirit_reserved,
         source=source,
+        damage_types=_clean_tag_list(inferred_dmg, _VALID_DAMAGE_TYPES),
+        playstyle_tags=_clean_tag_list(inferred_tags, _VALID_PLAYSTYLE_TAGS),
+        defence_layers=_clean_tag_list(inferred_defs, _VALID_DEFENCE_LAYERS),
     )
     return profile, None
 
